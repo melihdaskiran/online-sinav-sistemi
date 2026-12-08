@@ -41,8 +41,8 @@ function client(origin = baseUrl) {
     if (loginCookie) cookie = loginCookie.split(';', 1)[0];
 
     const content = await response.text();
-    const message = `${method} ${url.origin}${path} → ${response.status}${content ? ` ${content.slice(0, 400)}` : ''}`;
-    assert.equal(response.status, status, message);
+    const message = `${method} ${url.origin}${path} → ${response.status}`;
+    assert.ok((Array.isArray(status) ? status : [status]).includes(response.status), message);
 
     return content && response.headers.get('content-type')?.includes('json')
       ? JSON.parse(content)
@@ -97,7 +97,8 @@ await step('Sağlık, giriş koruması ve yetkili hesap kurulumu', async () => {
     const created = await admin('POST', '/api/users', {
       body: { email, role, name: `Test ${role}`, password }, status: 201,
     });
-    assert.deepEqual(Object.keys(created).sort(), ['email', 'id', 'name', 'role']);
+    assert.deepEqual(Object.keys(created).sort(), ['disabled', 'email', 'id', 'name', 'role']);
+    assert.equal(created.disabled, false);
     return created;
   }));
   const listed = await admin('GET', '/api/users');
@@ -507,4 +508,109 @@ await step('Tekrarlanan hatalı girişler sınırlandırılıyor', async () => {
     await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 401 });
   }
   await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 429 });
+});
+
+
+await step('Hesap kapatma, tek kullanımlık kurtarma ve yönetici denetim kaydı', async () => {
+  const email = `recover-${fixture}@exam-test.invalid`;
+  const created = await admin('POST', '/api/users', {
+    body: { email, role: 'student', name: 'Kurtarma testi', password }, status: 201,
+  });
+  const path = `/api/users/${created.id}`;
+  const recoveryPath = `${path}/password-recovery`;
+  const adminUser = await admin('GET', '/api/auth/me');
+  const account = client();
+  const secondary = client(peerUrl ?? baseUrl);
+
+  await instructor('GET', '/api/audit', { status: 403 });
+  await instructor('PATCH', `${path}/status`, { body: { disabled: true }, status: 403 });
+  await admin('PATCH', `/api/users/${adminUser.id}/status`, { body: { disabled: true }, status: 409 });
+  await login(account, email, 'student');
+  await login(secondary, email, 'student');
+  assert.equal((await admin('PATCH', `${path}/status`, { body: { disabled: true } })).disabled, true);
+  await account('GET', '/api/auth/me', { status: 401 });
+  await secondary('GET', '/api/auth/me', { status: 401 });
+  await account('POST', '/api/auth/login', { body: { email, password }, status: 401 });
+  await admin('POST', recoveryPath, { status: 409 });
+  assert.equal((await admin('PATCH', `${path}/status`, { body: { disabled: false } })).disabled, false);
+  await account('GET', '/api/auth/me', { status: 401 });
+  await login(account, email, 'student');
+
+  const obsolete = await admin('POST', recoveryPath);
+  const replaced = await admin('POST', recoveryPath);
+  assert.match(replaced.code, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(Date.parse(replaced.expiresAt) - Date.now() > 13 * 60_000);
+  assert.ok(Date.parse(replaced.expiresAt) - Date.now() <= 15 * 60_000);
+  assert.notEqual(replaced.code, obsolete.code);
+  const newPassword = randomUUID() + randomUUID();
+  const body = { email, code: replaced.code, newPassword };
+  await anonymous('POST', '/api/auth/recover', { body: { ...body, code: obsolete.code }, status: 400 });
+  const recoveries = await Promise.all([
+    anonymous('POST', '/api/auth/recover', { body, status: [204, 400] }),
+    client(peerUrl ?? baseUrl)('POST', '/api/auth/recover', { body, status: [204, 400] }),
+  ]);
+  assert.equal(recoveries.filter(response => response === '').length, 1);
+  await account('GET', '/api/auth/me', { status: 401 });
+  await account('POST', '/api/auth/login', { body: { email, password }, status: 401 });
+  await login(account, email, 'student', newPassword);
+  await anonymous('POST', '/api/auth/recover', { body, status: 400 });
+
+  const revoked = await admin('POST', recoveryPath);
+  const rotated = randomUUID() + randomUUID();
+  await account('POST', '/api/auth/password', { body: { currentPassword: newPassword, newPassword: rotated }, status: 204 });
+  await anonymous('POST', '/api/auth/recover', { body: { ...body, code: revoked.code }, status: 400 });
+
+  const audit = (await admin('GET', '/api/audit')).filter(entry => entry.targetName === 'Kurtarma testi');
+  for (const action of ['account_created', 'account_disabled', 'account_enabled', 'recovery_issued', 'recovery_used']) {
+    assert.ok(audit.some(entry => entry.action === action));
+  }
+  for (const entry of audit) assert.deepEqual(Object.keys(entry).sort(), ['action', 'actorName', 'at', 'id', 'targetName']);
+});
+
+await step('Grup sahibi, üye doğrulaması ve sınav atamasının anlık kopyası', async () => {
+  const name = `Grup ${fixture}`;
+  const group = await instructor('POST', '/api/groups', { body: { name, studentEmails: [studentEmail] }, status: 201 });
+  assert.deepEqual(group.students.map(member => member.email), [studentEmail]);
+  assert.ok((await instructor('GET', '/api/groups')).some(candidate => candidate.id === group.id));
+  assert.ok(!(await otherInstructor('GET', '/api/groups')).some(candidate => candidate.id === group.id));
+  await admin('GET', '/api/groups', { status: 403 });
+  await otherInstructor('PUT', `/api/groups/${group.id}/students`, { body: { studentEmails: [otherStudentEmail] }, status: 404 });
+  await instructor('POST', '/api/groups', { body: { name, studentEmails: [] }, status: 409 });
+  await instructor('PUT', `/api/groups/${group.id}/students`, { body: { studentEmails: [instructorEmail] }, status: 400 });
+
+  const access = { ...examAccess(-60_000, 600_000, [studentEmail]), groupIds: [group.id] };
+  const draft = await createExam('fixed', { published: false, access });
+  assert.deepEqual(draft.studentEmails, [studentEmail]);
+  const instructorTopics = await otherInstructor('POST', '/api/questions', {
+    body: { prompt: 'Grup sahipliği kontrolü', topic: `Diğer ${fixture}`, difficulty: 'easy', options: ['Bir', 'İki'], correctIndex: 0 },
+  });
+  await otherInstructor('POST', '/api/exams', { body: {
+    title: `Yabancı grup ${fixture}`, mode: 'fixed', durationMinutes: 2,
+    topicQuotas: [{ topic: instructorTopics.topic, count: 1 }], published: false, ...access,
+  }, status: 404 });
+  await instructor('PUT', `/api/groups/${group.id}/students`, { body: { studentEmails: [otherStudentEmail] } });
+  const unchanged = (await instructor('GET', '/api/exams')).find(exam => exam.id === draft.id);
+  assert.deepEqual(unchanged.studentEmails, [studentEmail]);
+  const updated = await instructor('PATCH', `/api/exams/${draft.id}/access`, { body: { ...access, studentEmails: [] } });
+  assert.deepEqual(updated.studentEmails, [otherStudentEmail]);
+});
+
+await step('CSV dışa aktarımı sınav sahibine açık, formül metni güvenli', async () => {
+  const topic = `Dışa aktarım ${fixture}`;
+  await instructor('POST', '/api/questions', {
+    body: { prompt: '=1+1', topic, difficulty: 'easy', options: ['Bir', 'İki'], correctIndex: 1 },
+  });
+  const exam = await instructor('POST', '/api/exams', {
+    body: { title: `CSV ${fixture}`, mode: 'fixed', durationMinutes: 2, published: false,
+      topicQuotas: [{ topic, count: 1 }] },
+  });
+  const path = `/api/exams/${exam.id}/report.csv`;
+  const report = await instructor('GET', `/api/exams/${exam.id}/report`);
+  assert.equal(report.questions[0].discrimination, null);
+  const csv = await instructor('GET', path);
+  assert.match(csv, /"Ayırt edicilik"/);
+  assert.ok(csv.includes(`"'=1+1"`));
+  await otherInstructor('GET', path, { status: 404 });
+  await admin('GET', path, { status: 403 });
+  await anonymous('GET', path, { status: 401 });
 });

@@ -2,103 +2,19 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
+import { Admin } from "./admin";
+import { Groups, studentEmailAddresses, type StudentGroup } from "./groups";
+import { formatDate, useRequest, Panel, RequestFeedback, Table, MutationFeedback, type FormState } from "./staff-ui";
 
 type StaffProps = {
   role: "admin" | "instructor";
   section: string;
+  currentUserId: string;
 };
-
-type RequestState<T> = { data?: T; error?: string };
-
-const dateFormat = new Intl.DateTimeFormat("tr-TR", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Europe/Istanbul",
-});
 
 const numberFormat = new Intl.NumberFormat("tr-TR", {
   maximumFractionDigits: 1,
 });
-
-function formatDate(value: string) {
-  return dateFormat.format(new Date(value));
-}
-
-function useRequest<T>(path: string) {
-  const [state, setState] = useState<RequestState<T>>({});
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api<T>(path, { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) setState({ data });
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setState({ error: errorMessage(error) });
-      });
-    return () => controller.abort();
-  }, [path, revision]);
-
-  return {
-    ...state,
-    reload() {
-      setState({});
-      setRevision((current) => current + 1);
-    },
-  };
-}
-
-function Panel({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="content-panel">
-      <header className="panel-title">
-        <h2>{title}</h2>
-        {description && <p>{description}</p>}
-      </header>
-      {children}
-    </section>
-  );
-}
-
-function RequestFeedback({
-  error,
-  reload,
-}: {
-  error?: string;
-  reload: () => void;
-}) {
-  if (!error) return <p className="empty-state" role="status">Yükleniyor…</p>;
-  return (
-    <div className="inline-alert" role="alert">
-      <p>{error}</p>
-      <button type="button" className="button button-secondary" onClick={reload}>
-        Tekrar dene
-      </button>
-    </div>
-  );
-}
-
-function Table({ headings, children }: { headings: string[]; children: ReactNode }) {
-  return (
-    <div className="table-wrap">
-      <table className="data-table">
-        <thead>
-          <tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
-  );
-}
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -109,23 +25,8 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-type FormState = { pending?: boolean; success?: string; error?: string };
-
-function MutationFeedback({ state }: { state: FormState }) {
-  if (state.error) {
-    return <p className="inline-alert" role="alert">{state.error}</p>;
-  }
-
-  if (state.success) {
-    return <p className="inline-alert" role="status">{state.success}</p>;
-  }
-
-  return null;
-}
-
 const difficultyLabels = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const modeLabels = { fixed: "Sabit", adaptive: "Adaptif" };
-const roleLabels = { admin: "Yönetici", instructor: "Eğitmen", student: "Öğrenci" };
 const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu" };
 const availabilityLabels = { draft: "Taslak", upcoming: "Planlandı", open: "Katılıma açık", closed: "Kapandı" };
 const eventLabels: Record<string, string> = {
@@ -134,8 +35,6 @@ const eventLabels: Record<string, string> = {
   connection_restored: "Bağlantı yeniden kuruldu",
 };
 const optionLetters = ["A", "B", "C", "D", "E", "F"];
-
-type User = { id: string; email: string; name: string; role: keyof typeof roleLabels };
 
 type Question = {
   id: string;
@@ -177,6 +76,8 @@ type ExamReport = {
     answeredCount: number;
     correctRate: number | null;
     averageSeconds: number | null;
+    discrimination: number | null;
+    discriminationSampleSize: number | null;
   }[];
   attempts: Attempt[];
 };
@@ -193,72 +94,6 @@ type Attempt = {
 
 function showNumber(value: number | null) {
   return value === null ? "—" : numberFormat.format(value);
-}
-
-function Users() {
-  const users = useRequest<User[]>("/users");
-  const [formState, setFormState] = useState<FormState>({});
-
-  async function createUser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const passwordInput = form.elements.namedItem("password") as HTMLInputElement;
-    setFormState({ pending: true });
-    try {
-      await api<User>("/users", {
-        method: "POST",
-        body: JSON.stringify({
-          email: fields.get("email"),
-          name: fields.get("name"),
-          role: fields.get("role"),
-          password: fields.get("password"),
-        }),
-      });
-      form.reset();
-      users.reload();
-      setFormState({ success: "Kullanıcı oluşturuldu." });
-    } catch (error) {
-      setFormState({ error: errorMessage(error) });
-    } finally {
-      passwordInput.value = "";
-    }
-  }
-
-  return (
-    <div className="section-grid">
-      <Panel title="Kullanıcı oluştur">
-        <form className="form-grid" onSubmit={createUser}>
-          <label className="field"><span>Ad soyad</span><input name="name" required minLength={2} maxLength={120} /></label>
-          <label className="field"><span>E-posta</span><input name="email" type="email" required maxLength={254} autoComplete="off" /></label>
-          <label className="field">
-            <span>Rol</span>
-            <select name="role" defaultValue="student">
-              <option value="student">Öğrenci</option>
-              <option value="instructor">Eğitmen</option>
-              <option value="admin">Yönetici</option>
-            </select>
-          </label>
-          <label className="field"><span>İlk parola</span><input name="password" type="password" autoComplete="new-password" required minLength={14} maxLength={256} /></label>
-          <MutationFeedback state={formState} />
-          <button className="button button-primary" type="submit" disabled={formState.pending}>Kullanıcıyı oluştur</button>
-        </form>
-      </Panel>
-      <Panel title="Kullanıcılar">
-        {users.data ? (
-          <Table headings={["Ad", "E-posta", "Rol"]}>
-            {users.data.map((user) => (
-              <tr key={user.id}>
-                <th scope="row">{user.name}</th>
-                <td>{user.email}</td>
-                <td><span className="status-pill">{roleLabels[user.role]}</span></td>
-              </tr>
-            ))}
-          </Table>
-        ) : <RequestFeedback {...users} />}
-      </Panel>
-    </div>
-  );
 }
 
 function Questions() {
@@ -384,6 +219,8 @@ const scheduleInputFormat = new Intl.DateTimeFormat("en-CA", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
+type GroupOptions = ReturnType<typeof useRequest<StudentGroup[]>>;
+
 function scheduleInputValue(instant: string | null | undefined) {
   if (!instant) return "";
   const parts = Object.fromEntries(scheduleInputFormat.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]));
@@ -393,22 +230,25 @@ function scheduleInputValue(instant: string | null | undefined) {
 function readAccess(fields: FormData, required: boolean) {
   const opensAt = String(fields.get("opensAt") ?? "");
   const closesAt = String(fields.get("closesAt") ?? "");
-  const studentEmails = String(fields.get("studentEmails") ?? "").split(/[,\n]/).map((email) => email.trim()).filter(Boolean);
-  if (!required && !opensAt && !closesAt && studentEmails.length === 0) return {};
-  if (!opensAt || !closesAt || studentEmails.length === 0) {
-    throw new Error("Açılış ve kapanış zamanlarını girin ve en az bir öğrenci atayın.");
+  const studentEmails = studentEmailAddresses(fields.get("studentEmails"));
+  const groupIds = fields.getAll("groupIds").map(String);
+  const hasAssignments = studentEmails.length > 0 || groupIds.length > 0;
+  if (!required && !opensAt && !closesAt && !hasAssignments) return {};
+  if (!opensAt || !closesAt || !hasAssignments) {
+    throw new Error("Açılış ve kapanış zamanlarını girin. En az bir öğrenci veya grup seçin.");
   }
   if (studentEmails.length > 100) throw new Error("Bir sınava en fazla 100 öğrenci atayabilirsiniz.");
+  if (groupIds.length > 100) throw new Error("Bir sınav için en fazla 100 öğrenci grubu seçebilirsiniz.");
 
   const opens = new Date(`${opensAt}:00+03:00`);
   const closes = new Date(`${closesAt}:00+03:00`);
   if (!Number.isFinite(opens.getTime()) || !Number.isFinite(closes.getTime()) || opens >= closes) {
     throw new Error("Kapanış zamanı açılış zamanından sonra olmalıdır.");
   }
-  return { opensAt: opens.toISOString(), closesAt: closes.toISOString(), studentEmails };
+  return { opensAt: opens.toISOString(), closesAt: closes.toISOString(), studentEmails, groupIds };
 }
 
-function ExamAccessFields({ exam, required = false }: { exam?: Exam; required?: boolean }) {
+function ExamAccessFields({ exam, groups, required = false }: { exam?: Exam; groups: GroupOptions; required?: boolean }) {
   return (
     <fieldset className="form-grid">
       <legend>Katılım ve takvim</legend>
@@ -423,14 +263,28 @@ function ExamAccessFields({ exam, required = false }: { exam?: Exam; required?: 
       </label>
       <label className="field">
         <span>Öğrenci e-posta adresleri</span>
-        <textarea name="studentEmails" rows={4} maxLength={26_000} defaultValue={exam?.studentEmails.join("\n")} required={required} />
-        <small className="muted">Kayıtlı öğrenci adreslerini virgülle veya alt alta yazın. En fazla 100 öğrenci atayabilirsiniz.</small>
+        <textarea name="studentEmails" rows={4} maxLength={26_000} defaultValue={exam?.studentEmails.join("\n")} />
+        <small className="muted">Kayıtlı öğrenci adreslerini virgülle veya alt alta yazın.</small>
       </label>
+      {groups.data ? (
+        groups.data.length > 0 && <fieldset className="form-grid">
+          <legend>Öğrenci grupları</legend>
+          <p className="muted">Seçilen grupların mevcut üyeleri sınava eklenir. Grup değişiklikleri mevcut atamayı etkilemez.</p>
+          <div className="group-choices">
+            {groups.data.map((group) => (
+              <label key={group.id}>
+                <input type="checkbox" name="groupIds" value={group.id} disabled={group.students.length === 0} />
+                <span>{group.name} <small>({group.students.length} öğrenci)</small></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : <RequestFeedback {...groups} />}
     </fieldset>
   );
 }
 
-function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: () => void }) {
+function ExamForm({ questions, groups, onCreated }: { questions: Question[]; groups: GroupOptions; onCreated: () => void }) {
   const [quotas, setQuotas] = useState([{ id: 0, topic: "" }]);
   const [formState, setFormState] = useState<FormState>({});
   const topics = [...new Set(questions.map((question) => question.topic))].sort((first, second) =>
@@ -547,7 +401,7 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
           Konu ekle
         </button>
       )}
-      <ExamAccessFields />
+      <ExamAccessFields groups={groups} />
       <label>
         <input name="published" type="checkbox" /> Atanan öğrencilere yayımla
       </label>
@@ -559,7 +413,7 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
   );
 }
 
-function EditExamAccess({ exam, onSaved, onCancel }: { exam: Exam; onSaved: () => void; onCancel: () => void }) {
+function EditExamAccess({ exam, groups, onSaved, onCancel }: { exam: Exam; groups: GroupOptions; onSaved: () => void; onCancel: () => void }) {
   const [formState, setFormState] = useState<FormState>({});
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -579,7 +433,7 @@ function EditExamAccess({ exam, onSaved, onCancel }: { exam: Exam; onSaved: () =
   return (
     <Panel title="Katılımı düzenle" description={exam.title}>
       <form className="form-grid" onSubmit={save}>
-        <ExamAccessFields exam={exam} required />
+        <ExamAccessFields exam={exam} groups={groups} required />
         <MutationFeedback state={formState} />
         <button className="button button-primary" type="submit" disabled={formState.pending}>Katılımı kaydet</button>
         <button className="button button-secondary" type="button" onClick={onCancel} disabled={formState.pending}>Vazgeç</button>
@@ -591,6 +445,7 @@ function EditExamAccess({ exam, onSaved, onCancel }: { exam: Exam; onSaved: () =
 function Exams() {
   const exams = useRequest<Exam[]>("/exams");
   const questions = useRequest<Question[]>("/questions");
+  const groups = useRequest<StudentGroup[]>("/groups");
   const [formState, setFormState] = useState<FormState>({});
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
 
@@ -613,7 +468,7 @@ function Exams() {
     <div className="section-grid">
       <Panel title="Yeni sınav" description="Sınavı hazırlayın ve öğrenci atayın. Katılım bilgilerini daha sonra girmek için taslak oluşturun.">
         {questions.data
-          ? <ExamForm questions={questions.data} onCreated={exams.reload} />
+          ? <ExamForm questions={questions.data} groups={groups} onCreated={exams.reload} />
           : <RequestFeedback {...questions} />}
       </Panel>
       <div className="form-grid">
@@ -621,6 +476,7 @@ function Exams() {
           <EditExamAccess
             key={editingExam.id}
             exam={editingExam}
+            groups={groups}
             onCancel={() => setEditingExam(null)}
             onSaved={() => {
               setEditingExam(null);
@@ -687,7 +543,7 @@ function Exams() {
   );
 }
 
-function ReportSummary({ report }: { report: ExamReport }) {
+function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }) {
   const largestBucket = Math.max(1, ...report.distribution.map(({ count }) => count));
 
   return (
@@ -714,17 +570,19 @@ function ReportSummary({ report }: { report: ExamReport }) {
       </Panel>
       <Panel title="Soru istatistikleri">
         {report.questions.length ? (
-          <Table headings={["Soru", "Yanıt sayısı", "Doğru yanıt", "Ort. süre"]}>
+          <Table headings={["Soru", "Yanıt sayısı", "Doğru yanıt", "Ort. süre", ...(fixed ? ["Ayırt edicilik", "Örneklem"] : [])]}>
             {report.questions.map((question) => (
               <tr key={question.id}>
                 <th scope="row">{question.prompt}</th>
                 <td>{question.answeredCount}</td>
                 <td>{question.correctRate === null ? "—" : `%${showNumber(question.correctRate * 100)}`}</td>
                 <td>{question.averageSeconds === null ? "—" : `${showNumber(question.averageSeconds)} sn`}</td>
+                {fixed && <><td>{showNumber(question.discrimination)}</td><td>{question.discriminationSampleSize ?? "—"}</td></>}
               </tr>
             ))}
           </Table>
         ) : <p className="empty-state">Soru istatistikleri yanıtlar kaydedildikçe görünür.</p>}
+        {fixed && <p className="table-note">Ayırt edicilik, en az 20 tam oturum ve yeterli puan değişkenliği olduğunda hesaplanır.</p>}
       </Panel>
     </>
   );
@@ -830,27 +688,36 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
 
   return (
     <>
-      <Panel title="Sonuç yayını">
-        {resultsPublishedAt ? (
-          <p className="muted">Yayın tarihi <time dateTime={resultsPublishedAt}>{formatDate(resultsPublishedAt)}</time></p>
-        ) : (
-          <div className="form-grid">
-            <p className="muted">Sonuçları yayımlamak için katılım penceresinin kapanması ve başlatılan oturumların tamamlanması gerekir.</p>
-            <div>
-              <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
-                {formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
-              </button>
+      <div className="report-publication">
+        <Panel title="Sonuç yayını">
+          {resultsPublishedAt ? (
+            <p className="muted">Yayın tarihi <time dateTime={resultsPublishedAt}>{formatDate(resultsPublishedAt)}</time></p>
+          ) : (
+            <div className="form-grid">
+              <p className="muted">Sonuçları yayımlamak için katılım penceresinin kapanması ve başlatılan oturumların tamamlanması gerekir.</p>
+              <div>
+                <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
+                  {formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-        <MutationFeedback state={formState} />
-      </Panel>
+          )}
+          <MutationFeedback state={formState} />
+        </Panel>
+      </div>
+      <div className="report-export-actions">
+        <a className="button button-secondary" href={`/api/exams/${encodeURIComponent(exam.id)}/report.csv`} download>CSV indir</a>
+        <button type="button" className="button button-secondary" onClick={() => window.print()}>PDF / Yazdır</button>
+      </div>
+      <div className="form-grid report-print-content">
+        <h1 className="report-print-title">{exam.title} · Sınav raporu</h1>
       {exam.mode === "adaptive" && (
         <p className="inline-alert" role="note">
           Adaptif sınavda öğrenciler farklı sorular görebilir. Puanları yorumlarken soru dağılımını dikkate alın.
         </p>
       )}
-      <ReportSummary report={report.data} />
+      <ReportSummary report={report.data} fixed={exam.mode === "fixed"} />
+      </div>
     </>
   );
 }
@@ -862,28 +729,31 @@ function Reports({ risk }: { risk: boolean }) {
 
   return (
     <div className="form-grid">
-      <Panel title="Sınav seçimi">
-        {exams.data ? (
-          selectedExam ? (
-            <label className="field">
-              <span>Sınav</span>
-              <select value={selectedExam.id} onChange={(event) => setSelectedExamId(event.currentTarget.value)}>
-                {exams.data.map((exam) => (
-                  <option key={exam.id} value={exam.id}>{exam.title}</option>
-                ))}
-              </select>
-            </label>
-          ) : <p className="empty-state">Raporları görüntülemek için bir sınav oluşturun.</p>
-        ) : <RequestFeedback {...exams} />}
-      </Panel>
+      <div className="report-selector">
+        <Panel title="Sınav seçimi">
+          {exams.data ? (
+            selectedExam ? (
+              <label className="field">
+                <span>Sınav</span>
+                <select value={selectedExam.id} onChange={(event) => setSelectedExamId(event.currentTarget.value)}>
+                  {exams.data.map((exam) => (
+                    <option key={exam.id} value={exam.id}>{exam.title}</option>
+                  ))}
+                </select>
+              </label>
+            ) : <p className="empty-state">Raporları görüntülemek için bir sınav oluşturun.</p>
+          ) : <RequestFeedback {...exams} />}
+        </Panel>
+      </div>
       {selectedExam && <ReportView key={selectedExam.id} exam={selectedExam} risk={risk} />}
     </div>
   );
 }
 
-export function Staff({ role, section }: StaffProps) {
-  if (role === "admin") return <Users />;
+export function Staff({ role, section, currentUserId }: StaffProps) {
+  if (role === "admin") return <Admin section={section} currentUserId={currentUserId} />;
   if (section === "exams") return <Exams />;
+  if (section === "groups") return <Groups />;
   if (section === "reports" || section === "risk") {
     return <Reports risk={section === "risk"} />;
   }

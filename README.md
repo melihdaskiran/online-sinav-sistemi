@@ -6,8 +6,8 @@
 
 | Rol | Kullanım |
 | --- | --- |
-| Yönetici | Kullanıcı oluşturur ve rolleri listeler. |
-| Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci atayıp katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
+| Yönetici | Kullanıcı oluşturur, hesabı devre dışı bırakır veya etkinleştirir, parola kurtarma kodu üretir ve işlem geçmişini inceler. |
+| Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci grupları oluşturur, katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
 | Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder ve yayımlanınca sonucunu görür. |
 
 Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Öğrenci teslimi onayladığında veya süre bittiğinde sonuç hesaplanır.
@@ -62,9 +62,15 @@ npm ci
 npm run dev
 ~~~
 
-[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yönetici panelinden eğitmen ve öğrenci hesaplarını oluşturun. Kullanıcılar ilk girişlerinden sonra parolalarını değiştirebilir. Eğitmen soru bankasını doldurur, sınavı oluşturur ve kayıtlı öğrencileri e-posta adresleriyle atar.
+[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yönetici panelinden eğitmen ve öğrenci hesaplarını oluşturun. Kullanıcılar ilk girişlerinden sonra parolalarını değiştirebilir. Eğitmen soru bankasını doldurur, sınavı oluşturur ve kayıtlı öğrencileri e-posta adresleriyle ya da kendi öğrenci grupları üzerinden atar.
 
 Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. Gerekirse derleme ve çalıştırma ortamında `BACKEND_URL` değerini ayarlayın. Web üretim derlemesi için `npm run build` ve `npm run start` komutlarını kullanın.
+
+### Hesap yönetimi ve parola kurtarma
+
+Yönetici panelinde diğer hesapları devre dışı bırakabilir ve yeniden etkinleştirebilirsiniz. Hesap kapatma, açık giriş oturumlarını ve önceki kurtarma kodunu iptal eder. Sınav kayıtları korunur. Yönetici kendi hesabını devre dışı bırakamaz.
+
+Parolasını unutan öğrenci veya eğitmen için **Kurtarma kodu** işlemini kullanın. Kodu yalnızca doğrulanmış hesap sahibine güvenli bir kanaldan iletin. Kod 15 dakika geçerlidir, tek kullanımlıktır ve veritabanında özeti saklanır. Yeni kod üretildiğinde önceki kod geçersiz olur. Hesap sahibi giriş ekranındaki **Parolayı kurtar** formuna e-posta, kod ve yeni parolasını girer. Kurtarma tamamlandığında hesabın açık oturumları kapatılır. Yönetici son 100 hesap işlemini **İşlem geçmişi** ekranında görebilir.
 
 ## Mimari
 
@@ -96,7 +102,7 @@ EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve 
 
 ### Atama, takvim ve sonuç yayını
 
-1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ekler. Sınav başına 1–100 öğrenci atanabilir.
+1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ve kullandığı öğrenci gruplarını seçer. API bu üyeleri birleştirir ve sınav başına 1–100 etkin öğrenci atar. Grup üyeliğinin sonraki değişiklikleri kaydedilmiş sınav atamasını etkilemez.
 2. Sınav yayımlandığında sadece atanmış öğrencilerin listesinde görünür. Açılış anı katılıma dâhildir. Kapanış anından itibaren yeni oturum açılamaz. Atama ve takvim, oturum açılmamış taslaklarda düzenlenebilir.
 3. Oturumun sonu, öğrencinin başladığı andan itibaren verilen süre ile sınavın genel kapanışından erken olanıdır. Sayfa yenileme veya yeniden giriş bu süreyi uzatmaz.
 4. Eğitmen raporu teslimler geldikçe inceleyebilir. Öğrenci teslim durumunu görür. Puan ve doğru sayısı genel kapanıştan sonra eğitmen sonuçları yayımladığında görünür.
@@ -128,7 +134,9 @@ Olaylar sunucunun zaman damgasıyla saklanır. Aynı olay kimliği ikinci kez sa
 
 ### Raporlama
 
-Sınav raporunda toplam oturum, tamamlanan oturum, ortalama, medyan, popülasyon standart sapması ve puan dağılımı bulunur. Puan ve soru istatistikleri, teslim edilen veya süresi dolan oturumları kullanır. Soru raporundaki doğru cevap oranı `doğru cevap / soruyu yanıtlayan kişi sayısı` ile hesaplanır. Soru açılışı ile kabul edilen cevap arasındaki süre, cevaplama süresinin sunucu tarafındaki yaklaşık ölçümüdür. Az sayıda cevapla oluşan oranlar ve süreler sınırlı yorumlanmalıdır.
+Sınav raporunda toplam oturum, tamamlanan oturum, ortalama, medyan, popülasyon standart sapması ve puan dağılımı bulunur. Puan ve soru istatistikleri, teslim edilen veya süresi dolan oturumları kullanır. Soru raporundaki doğru cevap oranı `doğru cevap / soruyu yanıtlayan kişi sayısı` ile hesaplanır. Soru açılışı ile kabul edilen cevap arasındaki süre, cevaplama süresinin sunucu tarafındaki yaklaşık ölçümüdür. Az sayıda cevapla oluşan oranlar ve süreler sınırlı yorumlanmalıdır. Sabit sınavda en az 20 tam oturum, birden fazla soru ve yeterli değişkenlik varsa soru puanı ile o soru çıkarılmış toplam puan arasındaki Pearson korelasyonu gösterilir. Örneklem sayısı raporda yer alır. Adaptif sınavda bu istatistik hesaplanmaz.
+
+Eğitmen kendi sınav raporunu **CSV indir** ile dışa aktarabilir. **PDF / Yazdır** ile sade rapor düzenini açıp tarayıcının yazdırma ekranında **PDF olarak kaydet** seçeneğini kullanabilir. Bu çıktılar özet ve madde istatistiklerini içerir.
 
 ## API özeti
 
@@ -140,6 +148,10 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Giriş ve oturum | Oturum aç, kapat veya kullanıcıyı doğrula |
 | `POST /auth/password` | Oturum | Parolayı değiştir ve hesabın aktif oturumlarını kapat |
 | `GET /users` · `POST /users` | Yönetici | Kullanıcıları listele veya yeni hesap oluştur |
+| `PATCH /users/{id}/status` · `POST /users/{id}/password-recovery` | Yönetici | Hesap durumunu güncelle veya kurtarma kodu üret |
+| `POST /auth/recover` | Kurtarma kodu | Tek kullanımlık kodla yeni parola ayarla |
+| `GET /audit` | Yönetici | Son hesap işlemlerini listele |
+| `GET /groups` · `POST /groups` · `PUT /groups/{id}/students` | Eğitmen | Kendi öğrenci gruplarını oluştur, listele veya üye listesini değiştir |
 | `GET /questions` · `POST /questions` | Eğitmen | Soru havuzunu gör ve soru ekle |
 | `GET /exams` | Yönetici, eğitmen ve öğrenci | Role göre sınavları listele |
 | `POST /exams` · `PATCH /exams/{id}/publication` | Eğitmen | Sınav oluştur veya yayın durumunu değiştir |
@@ -151,6 +163,7 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /sessions/{id}/events` | Öğrenci | Tarayıcı olayı kaydet |
 | `GET /results` | Öğrenci | Kendi sonuçlarını listele |
 | `GET /exams/{id}/report` · `PATCH /sessions/{id}/review` | Eğitmen | Kendi sınavının raporunu gör ve oturum inceleme durumunu güncelle |
+| `GET /exams/{id}/report.csv` | Eğitmen | Kendi sınavının özet ve soru istatistiklerini dışa aktar |
 
 ## Doğrulama
 
@@ -174,15 +187,50 @@ SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 
 `SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz.
 
+### Soru seçimi simülasyonu
+
+Aynı katılımcı örüntülerini kullanan sabit ve adaptif sınavları izole yerel API üzerinde karşılaştırın. Betik her iki sınavın konu kotasını doğrular ve seçilen zorlukların dağılımını, zorluk–yeterlilik uzaklığını ve doğru cevap oranını JSON olarak verir.
+
+~~~bash
+export SIM_ADMIN_EMAIL="$SMOKE_ADMIN_EMAIL"
+export SIM_ADMIN_PASSWORD="$SMOKE_ADMIN_PASSWORD"
+SIM_BASE_URL=http://127.0.0.1:5077 SIM_COHORT=20 SIM_SEED=2027 node scripts/compare-selectors.mjs
+~~~
+
+Betik gerçek seçici ve HTTP akışını çalıştırır, cevap davranışını sentetik bir yeterlilik modeliyle üretir. Sonuçlar ölçme geçerliliği ve gerçek öğrenci davranışı hakkında tek başına kanıt oluşturmaz. 2027 tohumu ve 20 katılımcıyla yapılan çalıştırmada ortalama mutlak zorluk uzaklığı sabit sınavda 1,3333 ve adaptif sınavda 0,9444 oldu. Her iki sınavda da konu kotaları korundu.
+
+### Eşzamanlı yük testi
+
+Yalnızca yalıtılmış yerel test ortamında her sanal kullanıcı için ayrı bir öğrenci hesabı ve oturum açılmamış sınav ataması hazırlayın. Öğrenci, parola ve sınav kimliğini içeren JSON dizisini Git dışında saklayın. Dizin biçimi `[{ "email": "...", "password": "...", "examId": "..." }]`. 200 kullanıcılık senaryoyu en az iki sınava bölün.
+
+~~~bash
+LOAD_BASE_URL=http://127.0.0.1:5077 LOAD_VUS=50 \
+  LOAD_CREDENTIALS_FILE=/ozel/yol/performans-hesaplari.json k6 run scripts/load-exams.js
+~~~
+
+Aynı adımları 100 ve 200 kullanıcıyla, yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Bütün öğrencilerin tek kaynaktan aynı API örneğine giriş yaptığı senaryoda kaynak bazlı giriş sınırı sonucu etkiler. Donanım, ağ ve veri boyutunu sonuçlarla birlikte kaydedin.
+
+#### Cloud ölçümü
+
+Ölçüm, 2 vCPU kotası ve 8 GiB bellek sınırı olan Cloud ortamında PostgreSQL 17, tek API örneği, üç soruluk sınavlar ve 250 ms cevap düşünme aralığıyla yapıldı. Her senaryo boş oturumlarla başladı.
+
+| Eşzamanlı kullanıcı | Tamamlanan sınav | Tüm istekler p95 | Cevap kaydı p95 | HTTP hata oranı |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 50 / 50 | 9,37 sn | 0,99 sn | %0 |
+| 100 | 58 / 100 | 14,99 sn | 1,49 sn | %10,76 |
+| 200 | 57 / 200 | 14,99 sn | 1,12 sn | %29,48 |
+
+İlk ölçümde bağlantı tükenmesi HTTP 500 yanıtları üretti. API başına varsayılan bağlantı havuzu 16 ile sınırlandırıldı ve API içindeki işlemler bağlantı açmadan önce sıraya alındı. Tekrarda HTTP 500 gözlenmedi. 100 kullanıcıda 42 giriş isteği zaman aşımına uğradı. 200 kullanıcıda zaman aşımına ek olarak tek kaynak için giriş sınırından 80 HTTP 429 yanıtı geldi. Hedef gecikme ve tamamlanma oranına ulaşmak için oturum işlemlerindeki veritabanı sorgularını daraltmak ve üretim kapasitesini ayrıca ölçmek gerekiyor. Havuz boyutu, sunucu kapasitesine ve API örneği sayısına göre bağlantı dizesindeki `Maximum Pool Size` ile ayarlanabilir.
+
+Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
+
 ## Geliştirme önerileri
 
 | Öncelik | Öneri | Doğrulama |
 | --- | --- | --- |
-| P0 | Hesap kapatma, parola kurtarma ve yönetici işlemleri için denetim geçmişi ekle. Öğrencileri ders ve gruplara göre yönetebilmek için grup ataması ekle. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
-| P1 | Sabit ve adaptif seçim için aynı cevap örüntülerini kullanan tekrarlanabilir simülasyon hazırla. Zorluk dizisini, konu kapsamasını ve soru tekrarını ölç. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
+| P1 | Sabit ve adaptif seçim simülasyonunu gerçek pilot verisiyle karşılaştır. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
-| P1 | Sabit sınavda yeterli veriyle düzeltilmiş madde-toplam korelasyonunu ve örneklem büyüklüğünü göster. CSV/PDF dışa aktarımı ekle. | Küçük ve değişkenliği sıfır olan örneklemlerde hesaplamayı gizle. |
-| P2 | SignalR ile oturum akışı ve k6 ile 50, 100 ve 200 eşzamanlı kullanıcı senaryosu ekle. | Her yük seviyesinde p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
+| P2 | SignalR ile canlı oturum akışını ve daha dar veritabanı işlem kapsamını geliştir. | k6 senaryolarında p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
 
 İlk pilot için en yararlı gösterge, yeniden bağlanma ve yinelenen istek sonrasında her soruya tek geçerli yanıt kaldığını gösteren uçtan uca bir senaryodur. Kurumsal denemeden önce gerçek kullanıcı kimliği yönetimi, sonuç erişim politikası, veri saklama süresi ve erişilebilirlik denetimi tamamlanmalıdır.
 

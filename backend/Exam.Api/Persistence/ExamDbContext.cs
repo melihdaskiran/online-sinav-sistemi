@@ -21,6 +21,9 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
 
     public DbSet<ExamUser> Users => Set<ExamUser>();
     public DbSet<LoginSession> LoginSessions => Set<LoginSession>();
+    public DbSet<PasswordRecovery> PasswordRecoveries => Set<PasswordRecovery>();
+    public DbSet<AccountAuditEntry> AccountAuditEntries => Set<AccountAuditEntry>();
+    public DbSet<StudentGroup> StudentGroups => Set<StudentGroup>();
     public DbSet<Question> Questions => Set<Question>();
     public DbSet<ExamDefinition> Exams => Set<ExamDefinition>();
     public DbSet<SessionRecord> Sessions => Set<SessionRecord>();
@@ -31,6 +34,7 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         {
             user.ToTable("users");
             user.HasIndex(item => item.Email).IsUnique();
+            user.Property(item => item.Disabled).HasDefaultValue(false);
         });
 
         modelBuilder.Entity<LoginSession>(session =>
@@ -38,6 +42,41 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
             session.ToTable("login_sessions");
             session.HasIndex(item => item.ExpiresAt);
             session.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.UserId);
+        });
+
+        modelBuilder.Entity<PasswordRecovery>(recovery =>
+        {
+            recovery.ToTable("password_recoveries", table =>
+                table.HasCheckConstraint("CK_password_recoveries_hash_size", """octet_length("CodeHash") = 32"""));
+            recovery.HasKey(item => item.UserId);
+            recovery.HasOne<ExamUser>().WithOne().HasForeignKey<PasswordRecovery>(item => item.UserId);
+        });
+
+        modelBuilder.Entity<AccountAuditEntry>(audit =>
+        {
+            audit.ToTable("account_audit_entries");
+            audit.HasIndex(item => item.At);
+            audit.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.ActorUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            audit.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.TargetUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<StudentGroup>(group =>
+        {
+            group.ToTable("student_groups");
+            group.HasIndex(item => new { item.InstructorId, item.NormalizedName }).IsUnique();
+            group.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            group.HasMany(item => item.Members).WithOne().HasForeignKey(item => item.GroupId);
+        });
+
+        modelBuilder.Entity<StudentGroupMember>(member =>
+        {
+            member.ToTable("student_group_members");
+            member.HasKey(item => new { item.GroupId, item.StudentId });
+            member.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Question>(question =>

@@ -12,15 +12,22 @@ internal static class ExamStatistics
             : null;
         var answersByQuestion = completed.SelectMany(session => session.Answers).ToLookup(answer => answer.QuestionId);
 
+        var comparable = exam.Mode == "fixed" && exam.QuestionCount > 1
+            ? completed.Where(session => session.Answers.Count == exam.QuestionCount)
+                .Select(session => new CompleteAttempt(session.Answers.ToDictionary(answer => answer.QuestionId, answer => answer.Correct),
+                    session.Answers.Count(answer => answer.Correct))).ToArray()
+            : null;
         var questions = exam.QuestionPool.Select(question =>
         {
             var answers = answersByQuestion[question.Id].ToArray();
+            var (discrimination, sampleSize) = CorrectedItemTotal(question.Id, comparable);
             return new QuestionReport(
                 question.Id,
                 question.Prompt,
                 answers.Length,
                 answers.Length == 0 ? null : Math.Round((double)answers.Count(answer => answer.Correct) / answers.Length, 4),
-                answers.Length == 0 ? null : Math.Round(answers.Average(answer => answer.Seconds), 1));
+                answers.Length == 0 ? null : Math.Round(answers.Average(answer => answer.Seconds), 1),
+                discrimination, sampleSize);
         }).ToArray();
 
         var attempts = sessions.Select(session => new AttemptReport(
@@ -43,6 +50,41 @@ internal static class ExamStatistics
 
         return new ExamReportView(sessions.Length, completed.Length, Round(mean), Round(Median(scores)),
             Round(deviation), distribution, questions, attempts);
+    }
+
+    private sealed record CompleteAttempt(Dictionary<string, bool> CorrectByQuestion, int CorrectCount);
+
+    private static (double? Coefficient, int? SampleSize) CorrectedItemTotal(string questionId, CompleteAttempt[]? attempts)
+    {
+        if (attempts is null)
+        {
+            return (null, null);
+        }
+
+        var pairs = attempts.Where(attempt => attempt.CorrectByQuestion.ContainsKey(questionId))
+            .Select(attempt =>
+            {
+                var item = attempt.CorrectByQuestion[questionId] ? 1 : 0;
+                return (Item: item, OtherScore: attempt.CorrectCount - item);
+            }).ToArray();
+        if (pairs.Length < 20)
+        {
+            return (null, pairs.Length);
+        }
+
+        var itemMean = pairs.Average(pair => pair.Item);
+        var restMean = pairs.Average(pair => pair.OtherScore);
+        double covariance = 0, itemVariance = 0, restVariance = 0;
+        foreach (var pair in pairs)
+        {
+            var item = pair.Item - itemMean;
+            var rest = pair.OtherScore - restMean;
+            covariance += item * rest;
+            itemVariance += item * item;
+            restVariance += rest * rest;
+        }
+        var denominator = Math.Sqrt(itemVariance * restVariance);
+        return (denominator > 0 ? Math.Round(covariance / denominator, 3) : null, pairs.Length);
     }
 
     private static double? Median(double[] scores)

@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, LayoutDashboard,
-  LogOut, Shield, Users, UserRound, type LucideIcon,
+  ArrowLeft, ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, History, LayoutDashboard,
+  LogOut, Shield, Users, UserRound, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
 import { PaperIllustration } from "./paper-illustration";
@@ -28,10 +28,14 @@ const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]
   instructor: [
     { id: "exams", label: "Sınavlar", icon: ClipboardList },
     { id: "questions", label: "Soru bankası", icon: BookOpen },
+    { id: "groups", label: "Öğrenci grupları", icon: UsersRound },
     { id: "reports", label: "Raporlar", icon: BarChart3 },
     { id: "risk", label: "Oturum inceleme", icon: Shield },
   ],
-  admin: [{ id: "users", label: "Kullanıcılar", icon: Users }],
+  admin: [
+    { id: "users", label: "Kullanıcılar", icon: Users },
+    { id: "audit", label: "İşlem geçmişi", icon: History },
+  ],
 };
 
 function Brand({ dark = false }: { dark?: boolean }) {
@@ -43,14 +47,58 @@ function Brand({ dark = false }: { dark?: boolean }) {
   );
 }
 
+function RecoverPassword({ email, onCancel, onSuccess }: { email: string; onCancel: () => void; onSuccess: (email: string) => void }) {
+  const [issue, setIssue] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function recover(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const address = String(fields.get("email")).trim();
+    const body = JSON.stringify({ email: address, code: String(fields.get("code")).trim(), newPassword: fields.get("password") });
+    (form.elements.namedItem("code") as HTMLInputElement).value = "";
+    (form.elements.namedItem("password") as HTMLInputElement).value = "";
+    setIssue("");
+    setBusy(true);
+
+    try {
+      await api<void>("/auth/recover", { method: "POST", body });
+      onSuccess(address);
+    } catch (error) {
+      setIssue(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <h2 id="login-title">Parolayı kurtar</h2>
+      <p className="muted">Kurum yöneticinizden aldığınız tek kullanımlık kodu ve yeni parolanızı girin.</p>
+      <form className="login-form" onSubmit={recover}>
+        <label className="field"><span>E-posta adresi</span><input name="email" type="email" autoComplete="username" defaultValue={email} maxLength={254} required /></label>
+        <label className="field"><span>Kurtarma kodu</span><input name="code" type="password" autoComplete="one-time-code" maxLength={128} required /></label>
+        <label className="field"><span>Yeni parola</span><input name="password" type="password" autoComplete="new-password" minLength={14} maxLength={256} required /><small className="muted">En az 14 karakter kullanın.</small></label>
+        {issue && <p className="inline-alert" role="alert">{issue}</p>}
+        <button className="button button-primary login-submit" type="submit" disabled={busy}>{busy ? "Kaydediliyor…" : "Yeni parolayı kaydet"}<ArrowRight size={17} aria-hidden="true" /></button>
+      </form>
+      <button className="button button-secondary login-action" type="button" onClick={onCancel} disabled={busy}><ArrowLeft size={17} aria-hidden="true" />Oturum açmaya dön</button>
+    </>
+  );
+}
+
 function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (user: User) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(initialIssue);
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
 
   async function signIn(nextEmail: string, nextPassword: string) {
     setError("");
+    setNotice("");
     setBusy(true);
     try {
       onSuccess(await api<User>("/auth/login", {
@@ -85,6 +133,11 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
 
       <section className="login-main" aria-labelledby="login-title">
         <div className="login-card">
+          {recovering ? <RecoverPassword email={email} onCancel={() => setRecovering(false)} onSuccess={(address) => {
+            setEmail(address);
+            setNotice("Parola güncellendi. Yeni parolanızla oturum açabilirsiniz.");
+            setRecovering(false);
+          }} /> : <>
           <h2 id="login-title">Oturum aç</h2>
           <p className="muted">Kurum yöneticinizin oluşturduğu hesabınızla giriş yapın.</p>
           <form className="login-form" onSubmit={handleSubmit}>
@@ -97,10 +150,18 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
               <input type="password" autoComplete="current-password" maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} required />
             </label>
             {error && <p className="inline-alert" role="alert">{error}</p>}
+            {notice && <p className="inline-alert" role="status">{notice}</p>}
             <button className="button button-primary login-submit" disabled={busy}>
               {busy ? "Oturum açılıyor…" : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
             </button>
           </form>
+          <button className="button button-secondary login-action" type="button" disabled={busy} onClick={() => {
+            setError("");
+            setNotice("");
+            setPassword("");
+            setRecovering(true);
+          }}>Parolayı kurtar</button>
+          </>}
         </div>
       </section>
     </main>
@@ -171,7 +232,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   } else if (user.role === "student") {
     content = <Student userId={user.id} name={user.name} section={section} onSection={setSection} />;
   } else {
-    content = <Staff role={user.role} section={section} />;
+    content = <Staff role={user.role} section={section} currentUserId={user.id} />;
   }
 
   return (

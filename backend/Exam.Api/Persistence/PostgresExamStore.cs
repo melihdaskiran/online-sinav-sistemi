@@ -11,12 +11,14 @@ internal sealed class PostgresExamStore : IExamStore
 
     private readonly IDbContextFactory<ExamDbContext> factory;
     private readonly TimeProvider clock;
+    private readonly ExamTransactionGate transactionGate;
 
     public PostgresExamStore(IDbContextFactory<ExamDbContext> factory, TimeProvider clock,
-        IConfiguration configuration)
+        IConfiguration configuration, ExamTransactionGate transactionGate)
     {
         this.factory = factory;
         this.clock = clock;
+        this.transactionGate = transactionGate;
 
         using var db = factory.CreateDbContext();
         db.Database.OpenConnection();
@@ -51,8 +53,11 @@ internal sealed class PostgresExamStore : IExamStore
         }
     }
 
-    public TResult Read<TResult>(Func<ExamState, TResult> query)
+    public TResult Read<TResult>(Func<ExamState, TResult> query) => query(ReadState());
+
+    private ExamState ReadState()
     {
+        using var lease = transactionGate.Enter();
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
         db.Database.ExecuteSqlRaw(TransactionLock);
@@ -65,11 +70,12 @@ internal sealed class PostgresExamStore : IExamStore
             Persist(db, state, sessionRecords);
         }
         transaction.Commit();
-        return query(state);
+        return state;
     }
 
     public TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change)
     {
+        using var lease = transactionGate.Enter();
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
         db.Database.ExecuteSqlRaw(TransactionLock);
@@ -103,6 +109,7 @@ internal sealed class PostgresExamStore : IExamStore
         var state = new ExamState
         {
             Users = db.Users.OrderBy(user => user.Id).ToList(),
+            Groups = db.StudentGroups.Include(group => group.Members).OrderBy(group => group.Id).ToList(),
             Questions = db.Questions.OrderBy(question => question.Id).ToList(),
             Exams = db.Exams.Include(exam => exam.Assignments).OrderBy(exam => exam.Id).ToList(),
             Sessions = sessions.Values.Select(session => session.ToSession()).ToList()

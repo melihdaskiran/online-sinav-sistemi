@@ -31,11 +31,16 @@ internal static class AccountRules
 
     public static string HashPassword(ExamUser user, string? password)
     {
+        return Hasher.HashPassword(user, ValidatePassword(password));
+    }
+
+    public static string ValidatePassword(string? password)
+    {
         if (password is not { Length: >= 14 and <= 256 } || string.IsNullOrWhiteSpace(password))
         {
             throw new ApiError(400, "Parola 14–256 karakter içermelidir.");
         }
-        return Hasher.HashPassword(user, password);
+        return password;
     }
 
     public static bool Verify(ExamUser user, string? password) =>

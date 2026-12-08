@@ -22,6 +22,36 @@ namespace Exam.Api.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Exam.Api.AccountAuditEntry", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActorUserId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TargetUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("TargetUserId");
+
+                    b.ToTable("account_audit_entries", (string)null);
+                });
+
             modelBuilder.Entity("Exam.Api.AnswerRecord", b =>
                 {
                     b.Property<string>("SessionId")
@@ -151,6 +181,11 @@ namespace Exam.Api.Persistence.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<bool>("Disabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasColumnType("text");
@@ -194,6 +229,26 @@ namespace Exam.Api.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("login_sessions", (string)null);
+                });
+
+            modelBuilder.Entity("Exam.Api.PasswordRecovery", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("CodeHash")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("password_recoveries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_password_recoveries_hash_size", "octet_length(\"CodeHash\") = 32");
+                        });
                 });
 
             modelBuilder.Entity("Exam.Api.Question", b =>
@@ -292,6 +347,60 @@ namespace Exam.Api.Persistence.Migrations
                     b.ToTable("exam_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("Exam.Api.StudentGroup", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("InstructorId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstructorId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("student_groups", (string)null);
+                });
+
+            modelBuilder.Entity("Exam.Api.StudentGroupMember", b =>
+                {
+                    b.Property<string>("GroupId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StudentId")
+                        .HasColumnType("text");
+
+                    b.HasKey("GroupId", "StudentId");
+
+                    b.HasIndex("StudentId");
+
+                    b.ToTable("student_group_members", (string)null);
+                });
+
+            modelBuilder.Entity("Exam.Api.AccountAuditEntry", b =>
+                {
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("TargetUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Exam.Api.AnswerRecord", b =>
                 {
                     b.HasOne("Exam.Api.SessionRecord", null)
@@ -349,6 +458,15 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Exam.Api.PasswordRecovery", b =>
+                {
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithOne()
+                        .HasForeignKey("Exam.Api.PasswordRecovery", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Exam.Api.Question", b =>
                 {
                     b.HasOne("Exam.Api.ExamUser", null)
@@ -388,6 +506,30 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Exam.Api.StudentGroup", b =>
+                {
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("InstructorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Exam.Api.StudentGroupMember", b =>
+                {
+                    b.HasOne("Exam.Api.StudentGroup", null)
+                        .WithMany("Members")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Exam.Api.ExamDefinition", b =>
                 {
                     b.Navigation("Assignments");
@@ -400,6 +542,11 @@ namespace Exam.Api.Persistence.Migrations
                     b.Navigation("Events");
 
                     b.Navigation("SelectedQuestions");
+                });
+
+            modelBuilder.Entity("Exam.Api.StudentGroup", b =>
+                {
+                    b.Navigation("Members");
                 });
 #pragma warning restore 612, 618
         }

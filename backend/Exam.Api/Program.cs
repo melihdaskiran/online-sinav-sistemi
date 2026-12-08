@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
@@ -39,10 +40,18 @@ if (string.IsNullOrWhiteSpace(keyPath))
 {
     throw new InvalidOperationException("ExamSecurity:DataProtectionKeyPath özel bir anahtar dizini olmalıdır.");
 }
-builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(connection));
+var databaseSettings = new NpgsqlConnectionStringBuilder(connection);
+if (!databaseSettings.ShouldSerialize("Maximum Pool Size"))
+{
+    databaseSettings.MaxPoolSize = 16;
+}
+builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(databaseSettings.ConnectionString));
+builder.Services.AddSingleton<ExamTransactionGate>();
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<Accounts>();
+builder.Services.AddSingleton<AccountManagement>();
+builder.Services.AddSingleton<StudentGroups>();
 var directoryPath = Path.GetFullPath(keyPath);
 const UnixFileMode privateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 var keyDirectory = OperatingSystem.IsWindows()
@@ -169,7 +178,7 @@ api.MapPost("/auth/login", async (LoginRequest request, HttpContext context, Acc
 }).AllowAnonymous().RequireRateLimiting("credentials");
 api.MapGet("/auth/me", (ClaimsPrincipal user) => new UserView(
     UserId(user), user.FindFirstValue(ClaimTypes.Email)!, user.FindFirstValue(ClaimTypes.Name)!,
-    user.FindFirstValue(ClaimTypes.Role)!)).RequireAuthorization();
+    user.FindFirstValue(ClaimTypes.Role)!, false)).RequireAuthorization();
 api.MapPost("/auth/logout", async (HttpContext context, Accounts accounts) =>
 {
     await accounts.RevokeAsync(context.User.FindFirstValue("login_session")!, UserId(context.User), context.RequestAborted);
@@ -183,9 +192,31 @@ api.MapPost("/auth/password", async (ChangePasswordRequest request, HttpContext 
     return Results.NoContent();
 }).RequireAuthorization().RequireRateLimiting("credentials");
 
-api.MapGet("/users", (ExamService service) => service.ListUsers()).RequireAuthorization(ExamRoles.Admin);
-api.MapPost("/users", (CreateUserRequest request, ExamService service) =>
-    Results.Json(service.CreateUser(request), statusCode: 201)).RequireAuthorization(ExamRoles.Admin);
+api.MapPost("/auth/recover", async (RecoverPasswordRequest request, AccountManagement accounts, CancellationToken cancellation) =>
+{
+    await accounts.RecoverAsync(request, cancellation);
+    return Results.NoContent();
+}).AllowAnonymous().RequireRateLimiting("credentials");
+
+var administrator = api.MapGroup("").RequireAuthorization(ExamRoles.Admin);
+administrator.MapGet("/users", (AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.ListUsersAsync(cancellation));
+administrator.MapPost("/users", async (ClaimsPrincipal actor, CreateUserRequest request, AccountManagement accounts, CancellationToken cancellation) =>
+    Results.Json(await accounts.CreateUserAsync(UserId(actor), request, cancellation), statusCode: 201));
+administrator.MapPatch("/users/{userId}/status", (string userId, ClaimsPrincipal actor, SetUserStatusRequest request, AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.SetStatusAsync(UserId(actor), userId, request, cancellation));
+administrator.MapPost("/users/{userId}/password-recovery", (string userId, ClaimsPrincipal actor, AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.IssueRecoveryAsync(UserId(actor), userId, cancellation));
+administrator.MapGet("/audit", (AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.ListAuditAsync(cancellation));
+
+var groups = api.MapGroup("/groups").RequireAuthorization(ExamRoles.Instructor);
+groups.MapGet("", (ClaimsPrincipal instructor, StudentGroups service, CancellationToken cancellation) =>
+    service.ListAsync(UserId(instructor), cancellation));
+groups.MapPost("", async (ClaimsPrincipal instructor, CreateStudentGroupRequest request, StudentGroups service, CancellationToken cancellation) =>
+    Results.Json(await service.CreateAsync(UserId(instructor), request, cancellation), statusCode: 201));
+groups.MapPut("/{groupId}/students", (string groupId, ClaimsPrincipal instructor, ReplaceGroupStudentsRequest request, StudentGroups service, CancellationToken cancellation) =>
+    service.ReplaceStudentsAsync(UserId(instructor), groupId, request, cancellation));
 
 var questions = api.MapGroup("/questions").RequireAuthorization(ExamRoles.Instructor);
 questions.MapGet("", (ClaimsPrincipal user, ExamService service) => service.ListQuestions(UserId(user)));
@@ -204,6 +235,9 @@ api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrinci
     service.PublishResults(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service) =>
     service.GetReport(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
+api.MapGet("/exams/{examId}/report.csv", (string examId, ClaimsPrincipal user, ExamService service) =>
+    Results.File(ExamReportCsv.Create(service.GetReport(UserId(user), examId)), "text/csv; charset=utf-8", "sinav-raporu.csv"))
+    .RequireAuthorization(ExamRoles.Instructor);
 api.MapPost("/exams/{examId}/sessions", (string examId, ClaimsPrincipal user, ExamService service) =>
     service.StartSession(UserId(user), examId)).RequireAuthorization(ExamRoles.Student);
 

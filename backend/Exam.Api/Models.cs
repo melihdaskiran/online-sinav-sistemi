@@ -13,6 +13,7 @@ internal sealed class ExamState
     public List<Question> Questions { get; init; } = [];
     public List<ExamDefinition> Exams { get; init; } = [];
     public List<ExamSession> Sessions { get; init; } = [];
+    public List<StudentGroup> Groups { get; init; } = [];
 }
 
 internal sealed record ExamUser(
@@ -20,7 +21,10 @@ internal sealed record ExamUser(
     string Email,
     string Name,
     string Role,
-    string PasswordHash);
+    string PasswordHash)
+{
+    public bool Disabled { get; set; }
+}
 
 internal sealed record Question(
     string Id,
@@ -76,7 +80,7 @@ internal sealed record StudentAnswer(
 
 internal sealed record SecurityEvent(string Id, string Type, DateTimeOffset At);
 
-internal sealed record UserView(string Id, string Email, string Name, string Role);
+internal sealed record UserView(string Id, string Email, string Name, string Role, bool Disabled);
 
 internal sealed record QuestionView(
     string Id,
@@ -145,7 +149,9 @@ internal sealed record QuestionReport(
     string Prompt,
     int AnsweredCount,
     double? CorrectRate,
-    double? AverageSeconds);
+    double? AverageSeconds,
+    double? Discrimination,
+    int? DiscriminationSampleSize);
 
 internal sealed record AttemptReport(
     string Id,
@@ -160,8 +166,8 @@ internal sealed record LoginRequest(string? Email, string? Password);
 internal sealed record CreateQuestionRequest(string? Prompt, string? Topic, string? Difficulty, string?[]? Options, int? CorrectIndex);
 internal sealed record CreateExamRequest(
     string? Title, string? Mode, int? DurationMinutes, TopicQuota?[]? TopicQuotas, bool Published,
-    DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails);
-internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails);
+    DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
+internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record PublicationRequest(bool? Published);
 internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
 internal sealed record RecordEventRequest(string? EventId, string? Type);

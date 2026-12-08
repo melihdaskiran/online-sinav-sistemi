@@ -66,6 +66,7 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .login-card h2 { margin-bottom: .5rem; font-size: 2.12rem; }
 .login-form { display: grid; gap: 1rem; margin-top: 1.7rem; }
 .login-submit { justify-content: space-between; min-height: 46px; }
+.login-action { margin-top: .85rem; }
 
 .dashboard-shell { display: grid; min-height: 100svh; grid-template-columns: 236px minmax(0, 1fr); }
 .skip-link { position: fixed; top: .7rem; left: .7rem; z-index: 10; transform: translateY(-180%); border-radius: 7px; background: white; padding: .6rem 1rem; }
@@ -127,6 +128,12 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .form-grid details summary { cursor: pointer; color: #274d8e; }
 .form-grid :is(ul, ol) { list-style: revert; padding-left: 1.25rem; }
 .form-grid meter { max-width: 100%; }
+.button-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.group-choices { display: grid; gap: .5rem; }
+.group-choices label { display: flex; align-items: baseline; gap: .42rem; overflow-wrap: anywhere; }
+.group-choices small { color: var(--muted); }
+.group-members { min-width: 0; overflow-wrap: anywhere; }
+.group-members li { margin-top: .3rem; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: .8rem; }
 .stat-card { display: grid; gap: .3rem; padding: .85rem 1rem; }
 .stat-card span { font-size: .82rem; color: var(--muted); }
@@ -225,4 +232,26 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
+}
+
+.report-export-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.report-print-title { display: none; }
+
+@media print {
+  body:has(.report-print-content) { color: #000; background: #fff; }
+  body:has(.report-print-content) :is(.sidebar, .topbar, .skip-link, .report-selector, .report-publication, .report-export-actions) {
+    display: none !important;
+  }
+  body:has(.report-print-content) :is(.dashboard-shell, .dashboard-body, .dashboard-main) {
+    display: block;
+    min-height: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+  .report-print-title { display: block; font-size: 1.4rem; margin-bottom: .4rem; }
+  .report-print-content .table-wrap { overflow: visible; }
+  .report-print-content tr { break-inside: avoid; }
+  .report-print-content :is(h1, h2, h3) { break-after: avoid; }
 }

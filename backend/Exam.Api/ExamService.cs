@@ -2,26 +2,12 @@ namespace Exam.Api;
 
 internal sealed class ExamService(IExamStore store, TimeProvider clock)
 {
-    public UserView[] ListUsers() => store.Read(state => state.Users.Select(Accounts.View).ToArray());
-
-    public UserView CreateUser(CreateUserRequest request)
+    public QuestionView[] ListQuestions(string instructorId) => store.Read(state =>
     {
-        var user = AccountRules.Create(request.Email, request.Name, request.Role, request.Password);
-        return store.Write((state, _) =>
-        {
-            if (state.Users.Any(existing => string.Equals(existing.Email, user.Email, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw Conflict("Bu e-posta adresi zaten kayıtlı.");
-            }
-            state.Users.Add(user);
-            return Accounts.View(user);
-        });
-    }
-
-    public QuestionView[] ListQuestions(string instructorId) => store.Read(state => state.Questions
-        .Where(question => question.InstructorId == instructorId)
-        .Select(ToQuestionView)
-        .ToArray());
+        RequireActiveUser(state, instructorId, ExamRoles.Instructor);
+        return state.Questions.Where(question => question.InstructorId == instructorId)
+            .Select(ToQuestionView).ToArray();
+    });
 
     public QuestionView CreateQuestion(string instructorId, CreateQuestionRequest request)
     {
@@ -45,6 +31,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
 
         return store.Write((state, _) =>
         {
+            RequireActiveUser(state, instructorId, ExamRoles.Instructor);
             var matchingTopic = state.Questions.Find(question => question.InstructorId == instructorId
                 && SameTopic(question.Topic, topic))?.Topic ?? topic;
             var question = new Question(NewId(), instructorId, prompt, matchingTopic, difficulty, options, correctIndex);
@@ -55,6 +42,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
 
     public ExamView[] ListExams(string userId, string role) => store.Read(state =>
     {
+        RequireActiveUser(state, userId, role);
         var now = clock.GetUtcNow();
         if (role == ExamRoles.Student)
         {
@@ -104,11 +92,12 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Konuları birer kez ekleyin ve en fazla 60 soru seçin.");
         }
 
-        var hasAccess = request.Published || request.OpensAt.HasValue || request.ClosesAt.HasValue || request.StudentEmails is not null;
-        var access = hasAccess ? ValidateAccess(request.OpensAt, request.ClosesAt, request.StudentEmails) : null;
+        var hasAccess = request.Published || request.OpensAt.HasValue || request.ClosesAt.HasValue || request.StudentEmails is not null || request.GroupIds is not null;
+        var access = hasAccess ? ValidateAccess(request.OpensAt, request.ClosesAt) : null;
 
         return store.Write((state, now) =>
         {
+            RequireActiveUser(state, instructorId, ExamRoles.Instructor);
             var questionPool = state.Questions.Where(question => question.InstructorId == instructorId
                 && validatedQuotas.Any(quota => SameTopic(question.Topic, quota.Topic))).ToArray();
             foreach (var quota in validatedQuotas)
@@ -122,7 +111,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
                 validatedQuotas, questionPool);
             if (access is not null)
             {
-                ApplyAccess(state, exam, access);
+                ApplyAccess(exam, access, StudentGroups.ResolveMembers(state, instructorId, request.GroupIds, request.StudentEmails));
             }
             if (request.Published)
             {
@@ -141,7 +130,8 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         {
             throw Conflict("Katılım ayarları yalnızca oturum açılmamış taslaklarda değiştirilebilir.");
         }
-        ApplyAccess(state, exam, ValidateAccess(request.OpensAt, request.ClosesAt, request.StudentEmails));
+        ApplyAccess(exam, ValidateAccess(request.OpensAt, request.ClosesAt),
+            StudentGroups.ResolveMembers(state, instructorId, request.GroupIds, request.StudentEmails));
         return StaffView(state, exam, now);
     });
 
@@ -192,6 +182,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
 
     public SessionView StartSession(string studentId, string examId) => store.Write((state, now) =>
     {
+        RequireActiveUser(state, studentId, ExamRoles.Student);
         var exam = state.Exams.Find(exam => exam.Id == examId) ?? throw NotFound("Sınav bulunamadı.");
         var existing = state.Sessions.Find(session => session.ExamId == examId && session.StudentId == studentId);
         if (existing is not null)
@@ -323,16 +314,19 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         });
     }
 
-    public StudentResultView[] ListResults(string studentId) => store.Read(state => state.Sessions
-        .Where(session => session.StudentId == studentId && session.CompletedAt.HasValue)
-        .OrderByDescending(session => session.CompletedAt)
-        .Select(session =>
-        {
-            var exam = SessionExam(state, session);
-            var result = VisibleResult(session, exam);
-            return new StudentResultView(session.Id, exam.Id, exam.Title, exam.Mode,
-                result?.Score, result?.CorrectCount, exam.QuestionCount, session.CompletedAt!.Value, exam.ResultsPublishedAt);
-        }).ToArray());
+    public StudentResultView[] ListResults(string studentId) => store.Read(state =>
+    {
+        RequireActiveUser(state, studentId, ExamRoles.Student);
+        return state.Sessions.Where(session => session.StudentId == studentId && session.CompletedAt.HasValue)
+            .OrderByDescending(session => session.CompletedAt)
+            .Select(session =>
+            {
+                var exam = SessionExam(state, session);
+                var result = VisibleResult(session, exam);
+                return new StudentResultView(session.Id, exam.Id, exam.Title, exam.Mode,
+                    result?.Score, result?.CorrectCount, exam.QuestionCount, session.CompletedAt!.Value, exam.ResultsPublishedAt);
+            }).ToArray();
+    });
 
     public ExamReportView GetReport(string instructorId, string examId) => store.Read(state =>
     {
@@ -397,13 +391,27 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         return trimmed;
     }
 
-    private static ExamDefinition FindOwnedExam(ExamState state, string instructorId, string examId) =>
-        state.Exams.Find(exam => exam.Id == examId && exam.InstructorId == instructorId)
-        ?? throw NotFound("Sınav bulunamadı.");
+    private static void RequireActiveUser(ExamState state, string userId, string role)
+    {
+        if (!state.Users.Any(user => user.Id == userId && user.Role == role && !user.Disabled))
+        {
+            throw new ApiError(401, "Oturum artık geçerli değil.");
+        }
+    }
 
-    private static ExamSession FindOwnedSession(ExamState state, string studentId, string sessionId) =>
-        state.Sessions.Find(session => session.Id == sessionId && session.StudentId == studentId)
-        ?? throw NotFound("Sınav oturumu bulunamadı.");
+    private static ExamDefinition FindOwnedExam(ExamState state, string instructorId, string examId)
+    {
+        RequireActiveUser(state, instructorId, ExamRoles.Instructor);
+        return state.Exams.Find(exam => exam.Id == examId && exam.InstructorId == instructorId)
+            ?? throw NotFound("Sınav bulunamadı.");
+    }
+
+    private static ExamSession FindOwnedSession(ExamState state, string studentId, string sessionId)
+    {
+        RequireActiveUser(state, studentId, ExamRoles.Student);
+        return state.Sessions.Find(session => session.Id == sessionId && session.StudentId == studentId)
+            ?? throw NotFound("Sınav oturumu bulunamadı.");
+    }
 
     private static ExamDefinition SessionExam(ExamState state, ExamSession session) =>
         state.Exams.Single(exam => exam.Id == session.ExamId);
@@ -411,46 +419,30 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
     private static QuestionView ToQuestionView(Question question) => new(
         question.Id, question.Prompt, question.Topic, question.Difficulty, question.Options, question.CorrectIndex);
 
-    private sealed record ValidatedAccess(DateTimeOffset OpensAt, DateTimeOffset ClosesAt, HashSet<string> Emails);
+    private sealed record ValidatedAccess(DateTimeOffset OpensAt, DateTimeOffset ClosesAt);
 
-    private static ValidatedAccess ValidateAccess(DateTimeOffset? opens, DateTimeOffset? closes, string?[]? emails)
+    private static ValidatedAccess ValidateAccess(DateTimeOffset? opens, DateTimeOffset? closes)
     {
-        if (opens is null || closes is null || opens >= closes || emails is not { Length: >= 1 and <= 100 })
+        if (opens is null || closes is null)
         {
-            throw Invalid("Geçerli bir katılım aralığı ve 1–100 öğrenci e-postası gerekir.");
+            throw Invalid("Sınavın açılış ve kapanış zamanı gerekir.");
         }
 
-        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var email in emails)
-        {
-            if (AccountRules.NormalizeEmail(email) is not { } address || !normalized.Add(address))
-            {
-                throw Invalid("Öğrenci e-posta adresleri geçerli ve benzersiz olmalıdır.");
-            }
-        }
-        // The database stores microsecond precision. Normalize before validating ordering and responding.
+        // Normalize to the database's microsecond precision before comparing the two instants.
         var opensAt = PostgreSqlTimestamp(opens.Value);
         var closesAt = PostgreSqlTimestamp(closes.Value);
         if (opensAt >= closesAt)
         {
             throw Invalid("Kapanış, açılıştan sonra olmalıdır.");
         }
-        return new ValidatedAccess(opensAt, closesAt, normalized);
+        return new ValidatedAccess(opensAt, closesAt);
     }
 
     private static DateTimeOffset PostgreSqlTimestamp(DateTimeOffset value) =>
         new(value.UtcTicks - value.UtcTicks % 10, TimeSpan.Zero);
 
-    private static void ApplyAccess(ExamState state, ExamDefinition exam, ValidatedAccess access)
+    private static void ApplyAccess(ExamDefinition exam, ValidatedAccess access, HashSet<string> studentIds)
     {
-        var studentIds = state.Users
-            .Where(user => user.Role == ExamRoles.Student && access.Emails.Contains(user.Email))
-            .Select(user => user.Id).ToHashSet();
-        if (studentIds.Count != access.Emails.Count)
-        {
-            throw Invalid("Her e-posta kayıtlı bir öğrenci hesabına ait olmalıdır.");
-        }
-
         exam.OpensAt = access.OpensAt;
         exam.ClosesAt = access.ClosesAt;
         exam.Assignments.RemoveAll(assignment => !studentIds.Contains(assignment.StudentId));

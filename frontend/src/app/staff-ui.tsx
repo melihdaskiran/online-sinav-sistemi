@@ -1,0 +1,106 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { api, errorMessage } from "./api";
+
+type RequestState<T> = { data?: T; error?: string };
+
+const dateFormat = new Intl.DateTimeFormat("tr-TR", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Europe/Istanbul",
+});
+
+export function formatDate(value: string) {
+  return dateFormat.format(new Date(value));
+}
+
+export function useRequest<T>(path: string) {
+  const [state, setState] = useState<RequestState<T>>({});
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<T>(path, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setState({ data });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setState({ error: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [path, revision]);
+
+  return {
+    ...state,
+    reload() {
+      setState({});
+      setRevision((current) => current + 1);
+    },
+  };
+}
+
+export function Panel({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="content-panel">
+      <header className="panel-title">
+        <h2>{title}</h2>
+        {description && <p>{description}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+export function RequestFeedback({
+  error,
+  reload,
+}: {
+  error?: string;
+  reload: () => void;
+}) {
+  if (!error) return <p className="empty-state" role="status">Yükleniyor…</p>;
+  return (
+    <div className="inline-alert" role="alert">
+      <p>{error}</p>
+      <button type="button" className="button button-secondary" onClick={reload}>
+        Tekrar dene
+      </button>
+    </div>
+  );
+}
+
+export function Table({ headings, children }: { headings: string[]; children: ReactNode }) {
+  return (
+    <div className="table-wrap">
+      <table className="data-table">
+        <thead>
+          <tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+export type FormState = { pending?: boolean; success?: string; error?: string };
+
+export function MutationFeedback({ state }: { state: FormState }) {
+  if (state.error) {
+    return <p className="inline-alert" role="alert">{state.error}</p>;
+  }
+
+  if (state.success) {
+    return <p className="inline-alert" role="status">{state.success}</p>;
+  }
+
+  return null;
+}

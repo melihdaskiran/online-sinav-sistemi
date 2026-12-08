@@ -1,0 +1,254 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Maximize, ShieldCheck } from "lucide-react";
+import { api, errorMessage } from "./api";
+
+type Question = { id: string; prompt: string; topic: string; difficulty: "easy" | "medium" | "hard"; options: string[] };
+type PendingAnswer = { questionId: string; optionIndex: number; requestId: string };
+type EventType = "tab_hidden" | "fullscreen_exit" | "connection_restored";
+
+export type Session = {
+  id: string;
+  examId: string;
+  title: string;
+  mode: "fixed" | "adaptive";
+  status: "active" | "submitted" | "expired";
+  deadline: string;
+  answeredCount: number;
+  questionCount: number;
+  currentQuestion: Question | null;
+  result: { score: number; correctCount: number; questionCount: number } | null;
+};
+
+const difficultyLabel = { easy: "Kolay", medium: "Orta", hard: "Zor" };
+const gradeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
+
+function requestId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const value = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
+
+function pendingAnswer(key: string): PendingAnswer | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? "null") as PendingAnswer | null;
+  } catch {
+    return null;
+  }
+}
+
+function timer(seconds: number) {
+  const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+  return `${minutes}:${(seconds % 60).toString().padStart(2, "0")}`;
+}
+
+export function ExamSession({ session, onSession, onLeave }: {
+  session: Session;
+  onSession: (session: Session) => void;
+  onLeave: (showResults?: boolean) => void;
+}) {
+  const { id, currentQuestion: question } = session;
+  const path = `/sessions/${id}`;
+  const cacheKey = `exam:pending-answer:${id}`;
+  const active = session.status === "active";
+  const [now, setNow] = useState(Date.now);
+  const [choice, setChoice] = useState<{ questionId: string; optionIndex: number } | null>(null);
+  const [issue, setIssue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const seconds = Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000));
+  const localDeadlineReached = seconds === 0;
+
+  useEffect(() => {
+    const pending = pendingAnswer(cacheKey);
+    if (pending && pending.questionId === question?.id) setChoice(pending);
+    else if (pending) sessionStorage.removeItem(cacheKey);
+  }, [cacheKey, question?.id]);
+
+  useEffect(() => {
+    if (!active) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(interval);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || !localDeadlineReached || busy) return;
+    let stopped = false;
+    let timeout: number;
+    const controller = new AbortController();
+    async function verifyTime() {
+      try {
+        const next = await api<Session>(path, { signal: controller.signal });
+        if (stopped) return;
+        onSession(next);
+        if (next.status !== "active") return;
+      } catch (error) {
+        if (stopped) return;
+        setIssue(errorMessage(error));
+      }
+      timeout = window.setTimeout(verifyTime, 3000);
+    }
+    void verifyTime();
+    return () => {
+      stopped = true;
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [active, busy, localDeadlineReached, onSession, path]);
+
+  useEffect(() => {
+    if (!active) return;
+    let previouslyFullscreen = Boolean(document.fullscreenElement);
+    setFullscreen(previouslyFullscreen);
+    function report(type: EventType) {
+      void api<void>(`${path}/events`, {
+        method: "POST",
+        keepalive: true,
+        body: JSON.stringify({ type, eventId: requestId() }),
+      }).catch(() => { /* Browser signals are best-effort telemetry. */ });
+    }
+    function visibilityChanged() {
+      if (document.visibilityState === "hidden") report("tab_hidden");
+    }
+    function fullscreenChanged() {
+      const next = Boolean(document.fullscreenElement);
+      if (previouslyFullscreen && !next) report("fullscreen_exit");
+      previouslyFullscreen = next;
+      setFullscreen(next);
+    }
+    function connectionRestored() { report("connection_restored"); }
+    document.addEventListener("visibilitychange", visibilityChanged);
+    document.addEventListener("fullscreenchange", fullscreenChanged);
+    window.addEventListener("online", connectionRestored);
+    return () => {
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      document.removeEventListener("fullscreenchange", fullscreenChanged);
+      window.removeEventListener("online", connectionRestored);
+    };
+  }, [active, path]);
+
+  async function enterFullscreen() {
+    try {
+      await document.documentElement.requestFullscreen();
+    } catch {
+      setIssue("Tarayıcı bu oturumda tam ekrana geçemedi. Sınava devam edebilirsin.");
+    }
+  }
+
+  async function saveAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!question || !choice || choice.questionId !== question.id || busy) return;
+    const remembered = pendingAnswer(cacheKey);
+    const outgoing = remembered?.questionId === choice.questionId && remembered.optionIndex === choice.optionIndex
+      ? remembered
+      : { ...choice, requestId: requestId() };
+    sessionStorage.setItem(cacheKey, JSON.stringify(outgoing));
+    setBusy(true);
+    setIssue("");
+    try {
+      const next = await api<Session>(`${path}/answers`, { method: "POST", body: JSON.stringify(outgoing) });
+      sessionStorage.removeItem(cacheKey);
+      onSession(next);
+    } catch (error) {
+      setIssue(errorMessage(error));
+      try {
+        const next = await api<Session>(path);
+        if (next.currentQuestion?.id !== question.id) {
+          sessionStorage.removeItem(cacheKey);
+          setIssue("");
+        }
+        onSession(next);
+      } catch { /* Retrying the same option retains its original request ID. */ }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    setBusy(true);
+    setIssue("");
+    try {
+      onSession(await api<Session>(`${path}/submit`, { method: "POST" }));
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    } catch (error) {
+      setIssue(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!active) {
+    return (
+      <section className="content-panel result-panel" aria-labelledby="exam-result-title">
+        <span className="metric-icon metric-teal"><CheckCircle2 size={25} aria-hidden="true" /></span>
+        <h1 id="exam-result-title">{session.status === "expired" ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
+        <p className="muted">{session.title}</p>
+        {session.result && (
+          <div className="result-grade"><strong>{gradeFormat.format(session.result.score)}</strong><span>/ 100 puan</span><small>{session.result.correctCount} / {session.result.questionCount} doğru yanıt</small></div>
+        )}
+        {session.mode === "adaptive" && <p className="table-note">Adaptif sınavda her öğrenci farklı bir soru seti görebilir.</p>}
+        <button type="button" className="button button-primary" onClick={() => onLeave(true)}>Sonuçlarıma git <ArrowRight size={16} aria-hidden="true" /></button>
+      </section>
+    );
+  }
+
+  const canSubmit = session.answeredCount === session.questionCount || confirmed;
+  const chosenOption = choice?.questionId === question?.id ? choice?.optionIndex : undefined;
+
+  return (
+    <div className="session-layout">
+      <button className="button button-secondary link-button" type="button" disabled={busy} onClick={() => onLeave()}><ArrowLeft size={17} aria-hidden="true" /> Sınav listesine dön</button>
+      <div className="session-heading">
+        <div className="page-heading"><h1>{session.title}</h1><p>{session.mode === "adaptive" ? "Adaptif sınav" : "Sabit sınav"} · {session.answeredCount} / {session.questionCount} yanıt kaydedildi</p></div>
+        <div className={`timer${seconds <= 60 ? " timer-warning" : ""}`} aria-label={`Kalan süre ${Math.floor(seconds / 60)} dakika ${seconds % 60} saniye`}>
+          <Clock3 size={20} aria-hidden="true" /><span>{timer(seconds)}</span>
+        </div>
+      </div>
+      <progress className="exam-progress" value={session.answeredCount} max={session.questionCount} aria-label="Sınav ilerlemesi" />
+      {issue && <p className="inline-alert" role="alert">{issue}</p>}
+      {localDeadlineReached && <p className="inline-alert" role="status">Sınavın bitiş durumu sunucudan kontrol ediliyor.</p>}
+      <div className="session-columns">
+        {question && !confirmed ? (
+          <form className="content-panel question-panel" onSubmit={saveAnswer}>
+            <div className="question-meta"><span>Soru {session.answeredCount + 1} / {session.questionCount}</span><span className="status-pill">{question.topic} · {difficultyLabel[question.difficulty]}</span></div>
+            <fieldset className="question-options" disabled={busy}>
+              <legend>{question.prompt}</legend>
+              {question.options.map((option, index) => (
+                <label key={index} className="question-option">
+                  <input type="radio" name="answer" checked={chosenOption === index} onChange={() => setChoice({ questionId: question.id, optionIndex: index })} />
+                  <span className="option-letter" aria-hidden="true">{String.fromCharCode(65 + index)}</span><span>{option}</span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="question-actions">
+              <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
+              <button className="button button-primary" disabled={chosenOption === undefined || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Yanıtı kaydet" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
+            </div>
+          </form>
+        ) : (
+          <section className="content-panel question-panel" aria-labelledby="finish-heading">
+            <h2 id="finish-heading">{question ? "Sınavı erken bitir?" : "Yanıtların kaydedildi"}</h2>
+            <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Sonucunu görmek için sınavı gönder."}</p>
+            <div className="question-actions">
+              {question && <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(false)}>Sınava dön</button>}
+              <button className="button button-primary" type="button" disabled={busy || !canSubmit} onClick={submit}>{busy ? "Gönderiliyor…" : "Sınavı gönder"}<ArrowRight size={16} aria-hidden="true" /></button>
+            </div>
+          </section>
+        )}
+
+        <aside className="content-panel exam-guidance" aria-label="Sınav oturumu bilgisi">
+          <ShieldCheck size={23} aria-hidden="true" /><h2>Oturum bilgisi</h2>
+          <p>Kaydettiğin yanıt değiştirilemez. Sınav listesini açsan da süre işlemeye devam eder.</p>
+          <p>Açık sınavdaki sekme gizleme ve tam ekrandan çıkma olayları eğitmen incelemesi için kaydedilebilir.</p>
+          {!fullscreen && typeof document !== "undefined" && document.fullscreenEnabled && <button className="button button-secondary" type="button" onClick={enterFullscreen}><Maximize size={16} aria-hidden="true" /> Tam ekran</button>}
+        </aside>
+      </div>
+    </div>
+  );
+}

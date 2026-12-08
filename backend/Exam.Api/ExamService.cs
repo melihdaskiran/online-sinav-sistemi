@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Exam.Api;
 
-internal sealed class ExamService(ExamStore store)
+internal sealed class ExamService(IExamStore store)
 {
     private readonly PasswordHasher<ExamUser> passwordHasher = new();
 
@@ -15,16 +15,14 @@ internal sealed class ExamService(ExamStore store)
             return null;
         }
 
-        return store.Read(state =>
+        var user = store.Read(state =>
+            state.Users.Find(user => user.Email.Equals(email, StringComparison.OrdinalIgnoreCase)));
+        if (user is null ||
+            passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) == PasswordVerificationResult.Failed)
         {
-            var user = state.Users.Find(user => user.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
-            if (user is null ||
-                passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) == PasswordVerificationResult.Failed)
-            {
-                return null;
-            }
-            return ToUserView(user);
-        });
+            return null;
+        }
+        return ToUserView(user);
     }
 
     public UserView CurrentUser(string userId) => store.Read(state =>

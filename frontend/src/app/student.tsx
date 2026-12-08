@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, BarChart3, BookOpen, ClipboardList, Clock3, Layers3, Route } from "lucide-react";
+import { ArrowRight, BarChart3, BookOpen, ClipboardList, Clock3, Layers3, RefreshCw, Route } from "lucide-react";
 import { ApiError, api, errorMessage } from "./api";
 import { ExamSession, type Session } from "./exam-session";
 import { PaperIllustration } from "./paper-illustration";
@@ -13,6 +13,9 @@ type Exam = {
   durationMinutes: number;
   questionCount: number;
   topicQuotas: { topic: string; count: number }[];
+  opensAt: string | null;
+  closesAt: string | null;
+  availability: "upcoming" | "open" | "closed" | "in_progress" | "completed";
 };
 
 type Result = {
@@ -20,14 +23,27 @@ type Result = {
   sessionId: string;
   title: string;
   mode: Exam["mode"];
-  score: number;
-  correctCount: number;
+  score: number | null;
+  correctCount: number | null;
   questionCount: number;
   completedAt: string;
+  resultsPublishedAt: string | null;
 };
 
 const gradeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
 const dateFormat = new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Istanbul" });
+
+const availabilityLabel = {
+  upcoming: "Henüz başlamadı",
+  open: "Katılıma açık",
+  closed: "Katılım kapandı",
+  in_progress: "Devam ediyor",
+  completed: "Tamamlandı",
+};
+
+function isJoinable(exam: Exam) {
+  return exam.availability === "open" || exam.availability === "in_progress";
+}
 
 export function Student({ userId, name, section, onSection }: {
   userId: string;
@@ -40,6 +56,7 @@ export function Student({ userId, name, section, onSection }: {
   const [results, setResults] = useState<Result[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
   const [startingId, setStartingId] = useState("");
   const [issue, setIssue] = useState("");
 
@@ -73,27 +90,38 @@ export function Student({ userId, name, section, onSection }: {
             else throw error;
           }
         }
-        await refresh(controller.signal);
       } catch (error) {
         if (!controller.signal.aborted) setIssue(errorMessage(error));
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
       }
     }
     void restore();
     return () => controller.abort();
-  }, [cacheKey, displaySession, refresh]);
+  }, [cacheKey, displaySession]);
 
-  async function reload() {
-    setLoading(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    refresh(controller.signal)
+      .catch((error) => { if (!controller.signal.aborted) setIssue(errorMessage(error)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [refresh, revision, section]);
+
+  useEffect(() => {
+    if (section !== "overview" || session) return;
+    const now = Date.now();
+    const nextChange = Math.min(...exams.flatMap((exam) => [exam.opensAt, exam.closesAt])
+      .filter((value): value is string => value !== null)
+      .map((value) => Date.parse(value))
+      .filter((timestamp) => timestamp > now));
+    if (!Number.isFinite(nextChange)) return;
+    const timeout = window.setTimeout(() => setRevision((current) => current + 1), Math.min(nextChange - now + 1000, 2_147_483_647));
+    return () => window.clearTimeout(timeout);
+  }, [exams, section, session]);
+
+  function reload() {
     setIssue("");
-    try {
-      await refresh();
-    } catch (error) {
-      setIssue(errorMessage(error));
-    } finally {
-      setLoading(false);
-    }
+    setLoading(true);
+    setRevision((current) => current + 1);
   }
 
   async function start(examId: string) {
@@ -111,9 +139,8 @@ export function Student({ userId, name, section, onSection }: {
   function leave(showResults = false) {
     sessionStorage.removeItem(cacheKey);
     setSession(null);
-    setIssue("");
+    reload();
     if (showResults) onSection("results");
-    void refresh().catch((error) => setIssue(errorMessage(error)));
   }
 
   if (section !== "results" && session) {
@@ -127,7 +154,10 @@ export function Student({ userId, name, section, onSection }: {
   if (section === "results") {
     return (
       <>
-        <div className="page-heading"><h1>Sonuçlarım</h1><p>Tamamladığın sınavların puanlarını ve doğru cevap sayılarını incele.</p></div>
+        <div className="section-heading-row">
+          <div className="page-heading"><h1>Sonuçlarım</h1><p>Tamamladığın sınavları ve eğitmenin yayımladığı puanları gör.</p></div>
+          <button type="button" className="button button-secondary" onClick={reload} disabled={loading}><RefreshCw size={16} aria-hidden="true" /> Sonuçları güncelle</button>
+        </div>
         {errorNotice}
         <section className="content-panel" aria-label="Sınav sonuçları">
           {loading && <p className="empty-state" role="status">Sonuçlar yükleniyor…</p>}
@@ -135,25 +165,28 @@ export function Student({ userId, name, section, onSection }: {
           {results.length > 0 && (
             <div className="table-wrap">
               <table className="data-table">
-                <thead><tr><th scope="col">Sınav</th><th scope="col">Tür</th><th scope="col">Puan</th><th scope="col">Doğru</th><th scope="col">Tamamlanma</th></tr></thead>
+                <thead><tr><th scope="col">Sınav</th><th scope="col">Tür</th><th scope="col">Puan</th><th scope="col">Doğru</th><th scope="col">Tamamlanma</th><th scope="col">Sonuç durumu</th></tr></thead>
                 <tbody>{results.map((result) => (
                   <tr key={result.sessionId}>
                     <th scope="row">{result.title}</th><td>{result.mode === "adaptive" ? "Adaptif" : "Sabit"}</td>
-                    <td><strong>{gradeFormat.format(result.score)}</strong> / 100</td><td>{result.correctCount} / {result.questionCount}</td>
+                    <td>{result.resultsPublishedAt && result.score !== null ? <><strong>{gradeFormat.format(result.score)}</strong> / 100</> : "—"}</td>
+                    <td>{result.resultsPublishedAt && result.correctCount !== null ? `${result.correctCount} / ${result.questionCount}` : "—"}</td>
                     <td>{dateFormat.format(new Date(result.completedAt))}</td>
+                    <td>{result.resultsPublishedAt && result.score !== null ? "Yayımlandı" : "Yayın bekleniyor"}</td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
           )}
-          {results.some((result) => result.mode === "adaptive") && <p className="table-note">Adaptif sınavda soru seti öğrenciye göre değişir. Ham puanları doğrudan karşılaştırırken bu farkı dikkate al.</p>}
+          {results.some((result) => result.mode === "adaptive" && result.resultsPublishedAt) && <p className="table-note">Adaptif sınavda soru seti öğrenciye göre değişir. Ham puanları doğrudan karşılaştırırken bu farkı dikkate al.</p>}
         </section>
       </>
     );
   }
 
-  const completedIds = new Set(results.map((result) => result.examId));
-  const openCount = exams.filter((exam) => !completedIds.has(exam.id)).length;
+  const resultsByExam = new Map(results.map((result) => [result.examId, result]));
+  const openCount = exams.filter(isJoinable).length;
+  const completedCount = exams.filter((exam) => exam.availability === "completed").length;
   const firstName = name.trim().split(/\s+/)[0];
 
   return (
@@ -161,7 +194,7 @@ export function Student({ userId, name, section, onSection }: {
       <section className="student-hero">
         <div className="student-hero-copy">
           <h1>Merhaba, {firstName}!</h1>
-          <p>Yayımlanan sınavlara katıl, tamamladığın sınavların sonuçlarını takip et.</p>
+          <p>Sana atanan sınavlara katıl, sonuçlarının yayın durumunu takip et.</p>
         </div>
         <PaperIllustration />
       </section>
@@ -169,44 +202,57 @@ export function Student({ userId, name, section, onSection }: {
       {errorNotice}
       <div className="student-metrics stat-grid" aria-label="Sınav özeti">
         <div className="stat-card"><span className="metric-icon metric-blue"><ClipboardList size={20} aria-hidden="true" /></span><div><span>Katılabileceğin sınav</span><strong>{loading ? "—" : openCount}</strong></div></div>
-        <div className="stat-card"><span className="metric-icon metric-teal"><BarChart3 size={20} aria-hidden="true" /></span><div><span>Tamamlanan sınav</span><strong>{loading ? "—" : results.length}</strong></div></div>
+        <div className="stat-card"><span className="metric-icon metric-teal"><BarChart3 size={20} aria-hidden="true" /></span><div><span>Tamamlanan sınav</span><strong>{loading ? "—" : completedCount}</strong></div></div>
       </div>
 
       <section className="exam-list" aria-labelledby="exam-list-title">
-        <header className="page-heading">
-          <h2 id="exam-list-title">Sınavlarım</h2>
-          <p>Yayımlanan sınavları ve katılım durumunu görüntüle.</p>
+        <header className="section-heading-row">
+          <div className="page-heading"><h2 id="exam-list-title">Sınavlarım</h2><p>Sınav takvimi Türkiye saatine göre gösterilir.</p></div>
+          <button type="button" className="button button-secondary" onClick={reload} disabled={loading}><RefreshCw size={16} aria-hidden="true" /> Sınavları güncelle</button>
         </header>
         {loading && <p className="content-panel empty-state" role="status">Sınavlar yükleniyor…</p>}
-        {!loading && !issue && exams.length === 0 && <p className="content-panel empty-state">Şu anda yayımlanmış sınav bulunmuyor.</p>}
+        {!loading && !issue && exams.length === 0 && <p className="content-panel empty-state">Henüz sana atanmış ve yayımlanmış bir sınav yok.</p>}
         <div className="exam-grid">
           {exams.map((exam) => {
-            const complete = completedIds.has(exam.id);
+            const complete = exam.availability === "completed";
+            const joinable = isJoinable(exam);
+            const ongoing = exam.availability === "in_progress";
+            const result = resultsByExam.get(exam.id);
+            const resultPublished = Boolean(result?.resultsPublishedAt && result.score !== null);
+            const actionLabel = complete
+              ? resultPublished ? "Sonucu gör" : "Sonuç durumunu gör"
+              : ongoing ? "Sınava devam et" : "Sınava gir";
             const adaptive = exam.mode === "adaptive";
             const Icon = adaptive ? Route : BookOpen;
             return (
               <article key={exam.id} className="exam-card">
                 <div className="exam-card-top">
                   <span className={`exam-icon ${adaptive ? "exam-icon-adaptive" : ""}`}><Icon size={23} aria-hidden="true" /></span>
-                  <span className={`status-pill ${complete ? "status-complete" : "status-open"}`}>{complete ? "Tamamlandı" : "Katılıma açık"}</span>
+                  <span className={`status-pill ${complete ? "status-complete" : joinable ? "status-open" : ""}`}>{availabilityLabel[exam.availability]}</span>
                 </div>
                 <p className="exam-mode">{adaptive ? "Adaptif sınav" : "Sabit sınav"}</p>
                 <h3>{exam.title}</h3>
                 <p className="exam-topics">{exam.topicQuotas.map((quota) => quota.topic).join(" · ")}</p>
+                {exam.opensAt && exam.closesAt && (
+                  <dl className="exam-schedule">
+                    <div><dt>Açılış</dt><dd><time dateTime={exam.opensAt}>{dateFormat.format(new Date(exam.opensAt))}</time></dd></div>
+                    <div><dt>Kapanış</dt><dd><time dateTime={exam.closesAt}>{dateFormat.format(new Date(exam.closesAt))}</time></dd></div>
+                  </dl>
+                )}
                 <div className="exam-meta">
                   <span><Clock3 size={16} aria-hidden="true" />{exam.durationMinutes} dakika</span>
                   <span><Layers3 size={16} aria-hidden="true" />{exam.questionCount} soru</span>
                 </div>
-                <button
+                {(complete || joinable) && <button
                   type="button"
                   className={`button ${complete ? "button-secondary" : "button-primary"} exam-action`}
                   onClick={() => complete ? onSection("results") : void start(exam.id)}
                   disabled={Boolean(startingId)}
-                  aria-label={complete ? `${exam.title} sonucunu gör` : `${exam.title}: Sınava gir`}
+                  aria-label={`${exam.title}: ${actionLabel}`}
                 >
-                  {startingId === exam.id ? "Oturum açılıyor…" : complete ? "Sonucu gör" : "Sınava gir"}
+                  {startingId === exam.id ? "Oturum açılıyor…" : actionLabel}
                   <ArrowRight size={16} aria-hidden="true" />
-                </button>
+                </button>}
               </article>
             );
           })}

@@ -43,8 +43,14 @@ internal sealed record ExamDefinition(
     Question[] QuestionPool)
 {
     public bool Published { get; set; }
+    public DateTimeOffset? OpensAt { get; set; }
+    public DateTimeOffset? ClosesAt { get; set; }
+    public DateTimeOffset? ResultsPublishedAt { get; set; }
+    public List<ExamAssignment> Assignments { get; init; } = [];
     public int QuestionCount => TopicQuotas.Sum(quota => quota.Count);
 }
+
+internal sealed record ExamAssignment(string ExamId, string StudentId);
 
 internal sealed class ExamSession
 {
@@ -80,12 +86,7 @@ internal sealed record QuestionView(
     string[] Options,
     int CorrectIndex);
 
-internal sealed record CurrentQuestionView(
-    string Id,
-    string Prompt,
-    string Topic,
-    string Difficulty,
-    string[] Options);
+internal sealed record CurrentQuestionView(string Id, string Prompt, string Topic, string[] Options);
 
 internal sealed record ExamView(
     string Id,
@@ -94,7 +95,13 @@ internal sealed record ExamView(
     int DurationMinutes,
     int QuestionCount,
     TopicQuota[] TopicQuotas,
-    bool Published);
+    bool Published,
+    DateTimeOffset? OpensAt,
+    DateTimeOffset? ClosesAt,
+    DateTimeOffset? ResultsPublishedAt,
+    string[] StudentEmails,
+    bool HasAttempts,
+    string Availability);
 
 internal sealed record SessionView(
     string Id,
@@ -115,10 +122,11 @@ internal sealed record StudentResultView(
     string ExamId,
     string Title,
     string Mode,
-    double Score,
-    int CorrectCount,
+    double? Score,
+    int? CorrectCount,
     int QuestionCount,
-    DateTimeOffset CompletedAt);
+    DateTimeOffset CompletedAt,
+    DateTimeOffset? ResultsPublishedAt);
 
 internal sealed record ExamReportView(
     int AttemptCount,
@@ -150,7 +158,10 @@ internal sealed record AttemptReport(
 
 internal sealed record LoginRequest(string? Email, string? Password);
 internal sealed record CreateQuestionRequest(string? Prompt, string? Topic, string? Difficulty, string?[]? Options, int? CorrectIndex);
-internal sealed record CreateExamRequest(string? Title, string? Mode, int? DurationMinutes, TopicQuota?[]? TopicQuotas, bool Published);
+internal sealed record CreateExamRequest(
+    string? Title, string? Mode, int? DurationMinutes, TopicQuota?[]? TopicQuotas, bool Published,
+    DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails);
+internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails);
 internal sealed record PublicationRequest(bool? Published);
 internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
 internal sealed record RecordEventRequest(string? EventId, string? Type);

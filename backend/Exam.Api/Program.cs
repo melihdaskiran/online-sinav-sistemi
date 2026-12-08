@@ -198,6 +198,10 @@ api.MapPost("/exams", (CreateExamRequest request, ClaimsPrincipal user, ExamServ
     service.CreateExam(UserId(user), request)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPatch("/exams/{examId}/publication", (string examId, PublicationRequest request, ClaimsPrincipal user, ExamService service) =>
     service.SetPublication(UserId(user), examId, request)).RequireAuthorization(ExamRoles.Instructor);
+api.MapPatch("/exams/{examId}/access", (string examId, ExamAccessRequest request, ClaimsPrincipal user, ExamService service) =>
+    service.SetAccess(UserId(user), examId, request)).RequireAuthorization(ExamRoles.Instructor);
+api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrincipal user, ExamService service) =>
+    service.PublishResults(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service) =>
     service.GetReport(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPost("/exams/{examId}/sessions", (string examId, ClaimsPrincipal user, ExamService service) =>

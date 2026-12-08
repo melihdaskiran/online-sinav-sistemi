@@ -127,6 +127,7 @@ const difficultyLabels = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const modeLabels = { fixed: "Sabit", adaptive: "Adaptif" };
 const roleLabels = { admin: "Yönetici", instructor: "Eğitmen", student: "Öğrenci" };
 const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu" };
+const availabilityLabels = { draft: "Taslak", upcoming: "Planlandı", open: "Katılıma açık", closed: "Kapandı" };
 const eventLabels: Record<string, string> = {
   tab_hidden: "Sekme görünürlüğü kayboldu",
   fullscreen_exit: "Tam ekrandan çıkıldı",
@@ -155,6 +156,12 @@ type Exam = {
   questionCount: number;
   topicQuotas: TopicQuota[];
   published: boolean;
+  opensAt: string | null;
+  closesAt: string | null;
+  studentEmails: string[];
+  hasAttempts: boolean;
+  resultsPublishedAt: string | null;
+  availability: keyof typeof availabilityLabels;
 };
 
 type ExamReport = {
@@ -372,6 +379,57 @@ function Questions() {
   );
 }
 
+const scheduleInputFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function scheduleInputValue(instant: string | null | undefined) {
+  if (!instant) return "";
+  const parts = Object.fromEntries(scheduleInputFormat.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function readAccess(fields: FormData, required: boolean) {
+  const opensAt = String(fields.get("opensAt") ?? "");
+  const closesAt = String(fields.get("closesAt") ?? "");
+  const studentEmails = String(fields.get("studentEmails") ?? "").split(/[,\n]/).map((email) => email.trim()).filter(Boolean);
+  if (!required && !opensAt && !closesAt && studentEmails.length === 0) return {};
+  if (!opensAt || !closesAt || studentEmails.length === 0) {
+    throw new Error("Açılış ve kapanış zamanlarını girin ve en az bir öğrenci atayın.");
+  }
+  if (studentEmails.length > 100) throw new Error("Bir sınava en fazla 100 öğrenci atayabilirsiniz.");
+
+  const opens = new Date(`${opensAt}:00+03:00`);
+  const closes = new Date(`${closesAt}:00+03:00`);
+  if (!Number.isFinite(opens.getTime()) || !Number.isFinite(closes.getTime()) || opens >= closes) {
+    throw new Error("Kapanış zamanı açılış zamanından sonra olmalıdır.");
+  }
+  return { opensAt: opens.toISOString(), closesAt: closes.toISOString(), studentEmails };
+}
+
+function ExamAccessFields({ exam, required = false }: { exam?: Exam; required?: boolean }) {
+  return (
+    <fieldset className="form-grid">
+      <legend>Katılım ve takvim</legend>
+      <p className="muted">Zamanları Türkiye saatiyle (UTC+03) girin.</p>
+      <label className="field">
+        <span>Açılış zamanı</span>
+        <input name="opensAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.opensAt)} required={required} />
+      </label>
+      <label className="field">
+        <span>Kapanış zamanı</span>
+        <input name="closesAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.closesAt)} required={required} />
+      </label>
+      <label className="field">
+        <span>Öğrenci e-posta adresleri</span>
+        <textarea name="studentEmails" rows={4} maxLength={26_000} defaultValue={exam?.studentEmails.join("\n")} required={required} />
+        <small className="muted">Kayıtlı öğrenci adreslerini virgülle veya alt alta yazın. En fazla 100 öğrenci atayabilirsiniz.</small>
+      </label>
+    </fieldset>
+  );
+}
+
 function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: () => void }) {
   const [quotas, setQuotas] = useState([{ id: 0, topic: "" }]);
   const [formState, setFormState] = useState<FormState>({});
@@ -386,6 +444,7 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
 
     setFormState({ pending: true });
     try {
+      const published = fields.has("published");
       await api<Exam>("/exams", {
         method: "POST",
         body: JSON.stringify({
@@ -396,7 +455,8 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
             topic,
             count: Number(fields.get(`quota-${id}`)),
           })),
-          published: fields.has("published"),
+          published,
+          ...readAccess(fields, published),
         }),
       });
       form.reset();
@@ -487,8 +547,9 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
           Konu ekle
         </button>
       )}
+      <ExamAccessFields />
       <label>
-        <input name="published" type="checkbox" /> Öğrencilere yayımla
+        <input name="published" type="checkbox" /> Atanan öğrencilere yayımla
       </label>
       <MutationFeedback state={formState} />
       <button className="button button-primary" type="submit" disabled={formState.pending}>
@@ -498,10 +559,40 @@ function ExamForm({ questions, onCreated }: { questions: Question[]; onCreated: 
   );
 }
 
+function EditExamAccess({ exam, onSaved, onCancel }: { exam: Exam; onSaved: () => void; onCancel: () => void }) {
+  const [formState, setFormState] = useState<FormState>({});
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormState({ pending: true });
+    try {
+      await api<Exam>(`/exams/${encodeURIComponent(exam.id)}/access`, {
+        method: "PATCH",
+        body: JSON.stringify(readAccess(new FormData(event.currentTarget), true)),
+      });
+      onSaved();
+    } catch (error) {
+      setFormState({ error: errorMessage(error) });
+    }
+  }
+
+  return (
+    <Panel title="Katılımı düzenle" description={exam.title}>
+      <form className="form-grid" onSubmit={save}>
+        <ExamAccessFields exam={exam} required />
+        <MutationFeedback state={formState} />
+        <button className="button button-primary" type="submit" disabled={formState.pending}>Katılımı kaydet</button>
+        <button className="button button-secondary" type="button" onClick={onCancel} disabled={formState.pending}>Vazgeç</button>
+      </form>
+    </Panel>
+  );
+}
+
 function Exams() {
   const exams = useRequest<Exam[]>("/exams");
   const questions = useRequest<Question[]>("/questions");
   const [formState, setFormState] = useState<FormState>({});
+  const [editingExam, setEditingExam] = useState<Exam | null>(null);
 
   async function togglePublication(exam: Exam) {
     setFormState({ pending: true });
@@ -510,6 +601,7 @@ function Exams() {
         method: "PATCH",
         body: JSON.stringify({ published: !exam.published }),
       });
+      setEditingExam((current) => current?.id === exam.id ? null : current);
       exams.reload();
       setFormState({ success: exam.published ? "Sınav taslağa alındı." : "Sınav yayımlandı." });
     } catch (error) {
@@ -519,41 +611,78 @@ function Exams() {
 
   return (
     <div className="section-grid">
-      <Panel title="Yeni sınav" description="Sınav türünü, süreyi ve konu başına soru sayısını belirleyin.">
+      <Panel title="Yeni sınav" description="Sınavı hazırlayın ve öğrenci atayın. Katılım bilgilerini daha sonra girmek için taslak oluşturun.">
         {questions.data
           ? <ExamForm questions={questions.data} onCreated={exams.reload} />
           : <RequestFeedback {...questions} />}
       </Panel>
-      <Panel title="Sınavlar" description="Yayın durumunu ve soru dağılımını yönetin.">
-        <MutationFeedback state={formState} />
-        {exams.data ? (
-          exams.data.length ? (
-            <Table headings={["Sınav", "Tür", "Yayın", "İşlem"]}>
-              {exams.data.map((exam) => (
-                <tr key={exam.id}>
-                  <th scope="row">
-                    {exam.title}
-                    <div>{exam.questionCount} soru · {exam.durationMinutes} dk</div>
-                  </th>
-                  <td>{modeLabels[exam.mode]}</td>
-                  <td><span className="status-pill">{exam.published ? "Yayında" : "Taslak"}</span></td>
-                  <td>
-                    <button
-                      className="button button-secondary"
-                      type="button"
-                      disabled={formState.pending}
-                      aria-label={`${exam.title} sınavını ${exam.published ? "taslağa al" : "yayımla"}`}
-                      onClick={() => void togglePublication(exam)}
-                    >
-                      {exam.published ? "Taslağa al" : "Yayımla"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </Table>
-          ) : <p className="empty-state">Henüz bir sınav oluşturulmadı.</p>
-        ) : <RequestFeedback {...exams} />}
-      </Panel>
+      <div className="form-grid">
+        {editingExam && (
+          <EditExamAccess
+            key={editingExam.id}
+            exam={editingExam}
+            onCancel={() => setEditingExam(null)}
+            onSaved={() => {
+              setEditingExam(null);
+              setFormState({ success: "Katılım bilgileri kaydedildi." });
+              exams.reload();
+            }}
+          />
+        )}
+        <Panel title="Sınavlar" description="Sınav takvimini, katılımı ve yayın durumunu yönetin.">
+          <MutationFeedback state={formState} />
+          {exams.data ? (
+            exams.data.length ? (
+              <Table headings={["Sınav", "Tür", "Yayın", "İşlem"]}>
+                {exams.data.map((exam) => (
+                  <tr key={exam.id}>
+                    <th scope="row">
+                      {exam.title}
+                      <div>{exam.questionCount} soru · {exam.durationMinutes} dk</div>
+                      {exam.opensAt && <div>Açılış <time dateTime={exam.opensAt}>{formatDate(exam.opensAt)}</time></div>}
+                      {exam.closesAt && <div>Kapanış <time dateTime={exam.closesAt}>{formatDate(exam.closesAt)}</time></div>}
+                      {exam.studentEmails.length > 0 && (
+                        <details>
+                          <summary>{exam.studentEmails.length} öğrenci atandı</summary>
+                          <ul>{exam.studentEmails.map((email) => <li key={email}>{email}</li>)}</ul>
+                        </details>
+                      )}
+                    </th>
+                    <td>{modeLabels[exam.mode]}</td>
+                    <td><span className="status-pill">{availabilityLabels[exam.availability]}</span></td>
+                    <td>
+                      {exam.hasAttempts ? <small className="muted">Oturum açıldı</small> : (
+                        <div className="form-grid">
+                          <button
+                            className="button button-secondary"
+                            type="button"
+                            disabled={formState.pending || editingExam?.id === exam.id}
+                            aria-label={`${exam.title} sınavını ${exam.published ? "taslağa al" : "yayımla"}`}
+                            onClick={() => void togglePublication(exam)}
+                          >
+                            {exam.published ? "Taslağa al" : "Yayımla"}
+                          </button>
+                          {!exam.published && (
+                            <button
+                              className="button button-secondary"
+                              type="button"
+                              disabled={formState.pending || Boolean(editingExam)}
+                              aria-label={`${exam.title}: Katılımı düzenle`}
+                              onClick={() => setEditingExam(exam)}
+                            >
+                              Katılımı düzenle
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            ) : <p className="empty-state">Henüz bir sınav oluşturulmadı.</p>
+          ) : <RequestFeedback {...exams} />}
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -670,6 +799,19 @@ function RiskAttempts({ attempts, reload }: { attempts: Attempt[]; reload: () =>
 
 function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
   const report = useRequest<ExamReport>(`/exams/${encodeURIComponent(exam.id)}/report`);
+  const [resultsPublishedAt, setResultsPublishedAt] = useState(exam.resultsPublishedAt);
+  const [formState, setFormState] = useState<FormState>({});
+
+  async function publishResults() {
+    setFormState({ pending: true });
+    try {
+      const updated = await api<Exam>(`/exams/${encodeURIComponent(exam.id)}/results-publication`, { method: "PATCH" });
+      setResultsPublishedAt(updated.resultsPublishedAt);
+      setFormState({ success: "Sonuçlar öğrencilere yayımlandı." });
+    } catch (error) {
+      setFormState({ error: errorMessage(error) });
+    }
+  }
 
   if (risk) {
     return (
@@ -688,6 +830,21 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
 
   return (
     <>
+      <Panel title="Sonuç yayını">
+        {resultsPublishedAt ? (
+          <p className="muted">Yayın tarihi <time dateTime={resultsPublishedAt}>{formatDate(resultsPublishedAt)}</time></p>
+        ) : (
+          <div className="form-grid">
+            <p className="muted">Sonuçları yayımlamak için katılım penceresinin kapanması ve başlatılan oturumların tamamlanması gerekir.</p>
+            <div>
+              <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
+                {formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
+              </button>
+            </div>
+          </div>
+        )}
+        <MutationFeedback state={formState} />
+      </Panel>
       {exam.mode === "adaptive" && (
         <p className="inline-alert" role="note">
           Adaptif sınavda öğrenciler farklı sorular görebilir. Puanları yorumlarken soru dağılımını dikkate alın.

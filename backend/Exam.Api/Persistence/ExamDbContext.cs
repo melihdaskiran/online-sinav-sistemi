@@ -49,10 +49,19 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
 
         modelBuilder.Entity<ExamDefinition>(exam =>
         {
-            exam.ToTable("exams");
+            exam.ToTable("exams", table =>
+            {
+                table.HasCheckConstraint("CK_exams_access_window",
+                    """("OpensAt" IS NULL AND "ClosesAt" IS NULL) OR ("OpensAt" IS NOT NULL AND "ClosesAt" IS NOT NULL AND "OpensAt" < "ClosesAt")""");
+                table.HasCheckConstraint("CK_exams_published_window",
+                    """NOT "Published" OR ("OpensAt" IS NOT NULL AND "ClosesAt" IS NOT NULL)""");
+                table.HasCheckConstraint("CK_exams_results_publication",
+                    """("ResultsPublishedAt" IS NULL OR "ClosesAt" IS NULL OR "ResultsPublishedAt" >= "ClosesAt")""");
+            });
             exam.Ignore(item => item.QuestionCount);
             exam.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
                 .OnDelete(DeleteBehavior.Restrict);
+            exam.HasMany(item => item.Assignments).WithOne().HasForeignKey(item => item.ExamId);
             exam.Property(item => item.TopicQuotas)
                 .HasConversion(
                     quotas => JsonSerializer.Serialize(quotas, JsonOptions),
@@ -65,6 +74,14 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
                     json => JsonSerializer.Deserialize<Question[]>(json, JsonOptions)!,
                     QuestionPoolComparer)
                 .HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<ExamAssignment>(assignment =>
+        {
+            assignment.ToTable("exam_assignments");
+            assignment.HasKey(item => new { item.ExamId, item.StudentId });
+            assignment.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<SessionRecord>(session =>

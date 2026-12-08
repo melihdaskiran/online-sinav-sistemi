@@ -7,8 +7,8 @@
 | Rol | Kullanım |
 | --- | --- |
 | Yönetici | Kullanıcı oluşturur ve rolleri listeler. |
-| Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, taslağı yayımlar, sonuç ve risk olaylarını inceler. |
-| Öğrenci | Yayımlanmış sınavı başlatır veya mevcut oturuma döner, her yanıtı sunucuya kaydeder, sınavı teslim eder ve sonucunu görür. |
+| Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci atayıp katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
+| Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder ve yayımlanınca sonucunu görür. |
 
 Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Öğrenci teslimi onayladığında veya süre bittiğinde sonuç hesaplanır.
 
@@ -62,7 +62,7 @@ npm ci
 npm run dev
 ~~~
 
-[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yönetici panelinden eğitmen ve öğrenci hesaplarını oluşturun. Kullanıcılar ilk girişlerinden sonra parolalarını değiştirebilir. Eğitmen soru bankasını doldurup sınavını yayımladığında kayıtlı öğrenciler sınava erişebilir.
+[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yönetici panelinden eğitmen ve öğrenci hesaplarını oluşturun. Kullanıcılar ilk girişlerinden sonra parolalarını değiştirebilir. Eğitmen soru bankasını doldurur, sınavı oluşturur ve kayıtlı öğrencileri e-posta adresleriyle atar.
 
 Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. Gerekirse derleme ve çalıştırma ortamında `BACKEND_URL` değerini ayarlayın. Web üretim derlemesi için `npm run build` ve `npm run start` komutlarını kullanın.
 
@@ -88,15 +88,24 @@ flowchart LR
 
 Parolalar ASP.NET Core Identity parola özetleyicisiyle saklanır. Kimlik doğrulama çerezi `HttpOnly`, `SameSite=Strict` ve HTTPS üzerinde `Secure` olarak ayarlanır. Çerezdeki oturum PostgreSQL’de doğrulanır. Çıkış ilgili oturumu, parola değişikliği hesabın tüm oturumlarını iptal eder. Giriş denemeleri API örneği başına kaynak ve hesap bazında sınırlandırılır. Durum değiştiren isteklerde `X-Exam-Request: 1` başlığı ve tarayıcıdan gelen `Origin` adresinin yapılandırmayla eşleşmesi gerekir.
 
-Sunucu her istekte rolü ve ilgili kayıt sahipliğini denetler. Eğitmenler kendi sınavlarını ve raporlarını yönetir. Öğrenciler yayımlanmış sınavlara katılır ve kendi oturumlarıyla sonuçlarını görür. Öğrencilere soru metni, konu, zorluk ve şıklar gönderilir. Cevap anahtarı eğitmen sorgularında kullanılır.
+Sunucu her istekte rolü ve ilgili kayıt sahipliğini denetler. Eğitmenler kendi sınavlarını ve raporlarını yönetir. Öğrenciler kendi atamalarını, oturumlarını ve yayımlanan sonuçlarını görür. Öğrenciye soru metni, konu ve şıklar gönderilir. Soru güçlüğü ve cevap anahtarı eğitmen sorgularında kullanılır.
 
 EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. API örnekleri veritabanı işlemlerini PostgreSQL danışma kilidiyle sıraya alır. Bu modelin eşzamanlı yük sınırı k6 ölçümleriyle belirlenebilir.
 
 ## Sınav kuralları
 
+### Atama, takvim ve sonuç yayını
+
+1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ekler. Sınav başına 1–100 öğrenci atanabilir.
+2. Sınav yayımlandığında sadece atanmış öğrencilerin listesinde görünür. Açılış anı katılıma dâhildir. Kapanış anından itibaren yeni oturum açılamaz. Atama ve takvim, oturum açılmamış taslaklarda düzenlenebilir.
+3. Oturumun sonu, öğrencinin başladığı andan itibaren verilen süre ile sınavın genel kapanışından erken olanıdır. Sayfa yenileme veya yeniden giriş bu süreyi uzatmaz.
+4. Eğitmen raporu teslimler geldikçe inceleyebilir. Öğrenci teslim durumunu görür. Puan ve doğru sayısı genel kapanıştan sonra eğitmen sonuçları yayımladığında görünür.
+
+Önceki sürümde atama ve takvim olmadan yayımlanmış sınavların şema geçişinde yayın durumu taslağa alınır. Soru, cevap ve oturum kayıtları korunur. Önceden oluşturulmuş oturumu bulunan öğrenci, kendi kaydına erişebilir. Eski oturumların tümü kapandığında eğitmen sonuçlarını yeniden yayımlayabilir.
+
 ### Oturum, süre ve cevap kaydı
 
-API, başlangıç anından ve sınav süresinden sunucu saatiyle bitiş zamanı üretir. Arayüzdeki sayaç bu zamanın görsel karşılığıdır. Yeniden bağlanan öğrenci aynı oturuma döner. Her cevap bir istek kimliği taşır. Aynı isteğin tekrarı ikinci bir cevap üretmez. Soru kimliği oturumun o anki sorusuyla eşleşmelidir. Sınavın ham puanı, doğru cevap sayısının toplam soru sayısına oranının 100 ile çarpılmasıyla hesaplanır. Boş kalan sorular sıfır puan getirir.
+API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bitişini belirler. Arayüzdeki sayaç bu zamanın görsel karşılığıdır. Yeniden bağlanan öğrenci aynı oturuma döner. Her cevap bir istek kimliği taşır. Aynı isteğin tekrarı ikinci bir cevap üretmez. Soru kimliği oturumun o anki sorusuyla eşleşmelidir. Sınavın ham puanı, doğru cevap sayısının toplam soru sayısına oranının 100 ile çarpılmasıyla hesaplanır. Boş kalan sorular sıfır puan getirir.
 
 ### Sabit ve adaptif soru seçimi
 
@@ -134,6 +143,8 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `GET /questions` · `POST /questions` | Eğitmen | Soru havuzunu gör ve soru ekle |
 | `GET /exams` | Yönetici, eğitmen ve öğrenci | Role göre sınavları listele |
 | `POST /exams` · `PATCH /exams/{id}/publication` | Eğitmen | Sınav oluştur veya yayın durumunu değiştir |
+| `PATCH /exams/{id}/access` | Eğitmen | Kendi taslağının öğrenci atamasını ve takvimini güncelle |
+| `PATCH /exams/{id}/results-publication` | Eğitmen | Kapanmış sınavın sonuçlarını yayımla |
 | `POST /exams/{id}/sessions` · `GET /sessions/{id}` | Öğrenci | Oturum başlat, sürdür veya getir |
 | `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kaydet |
 | `POST /sessions/{id}/submit` | Öğrenci | Sınavı teslim et |
@@ -161,13 +172,13 @@ export SMOKE_ADMIN_PASSWORD
 SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 ~~~
 
-`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz.
+`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz.
 
 ## Geliştirme önerileri
 
 | Öncelik | Öneri | Doğrulama |
 | --- | --- | --- |
-| P0 | Hesap kapatma, parola kurtarma ve yönetici işlemleri için denetim geçmişi ekle. Ders katılımcısı, açılış zamanı ve kapanış zamanı tanımla. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
+| P0 | Hesap kapatma, parola kurtarma ve yönetici işlemleri için denetim geçmişi ekle. Öğrencileri ders ve gruplara göre yönetebilmek için grup ataması ekle. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
 | P1 | Sabit ve adaptif seçim için aynı cevap örüntülerini kullanan tekrarlanabilir simülasyon hazırla. Zorluk dizisini, konu kapsamasını ve soru tekrarını ölç. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
 | P1 | Sabit sınavda yeterli veriyle düzeltilmiş madde-toplam korelasyonunu ve örneklem büyüklüğünü göster. CSV/PDF dışa aktarımı ekle. | Küçük ve değişkenliği sıfır olan örneklemlerde hesaplamayı gizle. |

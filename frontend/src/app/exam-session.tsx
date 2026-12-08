@@ -5,7 +5,7 @@ import type { FormEvent } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Maximize, ShieldCheck } from "lucide-react";
 import { api, errorMessage } from "./api";
 
-type Question = { id: string; prompt: string; topic: string; difficulty: "easy" | "medium" | "hard"; options: string[] };
+type Question = { id: string; prompt: string; topic: string; options: string[] };
 type PendingAnswer = { questionId: string; optionIndex: number; requestId: string };
 type EventType = "tab_hidden" | "fullscreen_exit" | "connection_restored";
 
@@ -22,7 +22,6 @@ export type Session = {
   result: { score: number; correctCount: number; questionCount: number } | null;
 };
 
-const difficultyLabel = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const gradeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
 
 function requestId() {
@@ -189,11 +188,11 @@ export function ExamSession({ session, onSession, onLeave }: {
         <span className="metric-icon metric-teal"><CheckCircle2 size={25} aria-hidden="true" /></span>
         <h1 id="exam-result-title">{session.status === "expired" ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
         <p className="muted">{session.title}</p>
-        {session.result && (
+        {session.result ? (
           <div className="result-grade"><strong>{gradeFormat.format(session.result.score)}</strong><span>/ 100 puan</span><small>{session.result.correctCount} / {session.result.questionCount} doğru yanıt</small></div>
-        )}
-        {session.mode === "adaptive" && <p className="table-note">Adaptif sınavda her öğrenci farklı bir soru seti görebilir.</p>}
-        <button type="button" className="button button-primary" onClick={() => onLeave(true)}>Sonuçlarıma git <ArrowRight size={16} aria-hidden="true" /></button>
+        ) : <p className="muted">Eğitmen yayımladığında sonucunu Sonuçlarım bölümünde görebilirsin.</p>}
+        {session.result && session.mode === "adaptive" && <p className="table-note">Adaptif sınavda her öğrenci farklı bir soru seti görebilir.</p>}
+        <button type="button" className="button button-primary" onClick={() => onLeave(Boolean(session.result))}>{session.result ? "Sonuçlarıma git" : "Sınavlarıma dön"} <ArrowRight size={16} aria-hidden="true" /></button>
       </section>
     );
   }
@@ -216,7 +215,7 @@ export function ExamSession({ session, onSession, onLeave }: {
       <div className="session-columns">
         {question && !confirmed ? (
           <form className="content-panel question-panel" onSubmit={saveAnswer}>
-            <div className="question-meta"><span>Soru {session.answeredCount + 1} / {session.questionCount}</span><span className="status-pill">{question.topic} · {difficultyLabel[question.difficulty]}</span></div>
+            <div className="question-meta"><span>Soru {session.answeredCount + 1} / {session.questionCount}</span><span className="status-pill">{question.topic}</span></div>
             <fieldset className="question-options" disabled={busy}>
               <legend>{question.prompt}</legend>
               {question.options.map((option, index) => (
@@ -234,7 +233,7 @@ export function ExamSession({ session, onSession, onLeave }: {
         ) : (
           <section className="content-panel question-panel" aria-labelledby="finish-heading">
             <h2 id="finish-heading">{question ? "Sınavı erken bitir?" : "Yanıtların kaydedildi"}</h2>
-            <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Sonucunu görmek için sınavı gönder."}</p>
+            <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Oturumu tamamlamak için sınavı gönder."}</p>
             <div className="question-actions">
               {question && <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(false)}>Sınava dön</button>}
               <button className="button button-primary" type="button" disabled={busy || !canSubmit} onClick={submit}>{busy ? "Gönderiliyor…" : "Sınavı gönder"}<ArrowRight size={16} aria-hidden="true" /></button>

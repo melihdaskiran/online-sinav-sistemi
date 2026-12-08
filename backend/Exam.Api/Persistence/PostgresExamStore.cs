@@ -104,7 +104,7 @@ internal sealed class PostgresExamStore : IExamStore
         {
             Users = db.Users.OrderBy(user => user.Id).ToList(),
             Questions = db.Questions.OrderBy(question => question.Id).ToList(),
-            Exams = db.Exams.OrderBy(exam => exam.Id).ToList(),
+            Exams = db.Exams.Include(exam => exam.Assignments).OrderBy(exam => exam.Id).ToList(),
             Sessions = sessions.Values.Select(session => session.ToSession()).ToList()
         };
         return (state, sessions);

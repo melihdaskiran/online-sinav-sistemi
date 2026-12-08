@@ -128,7 +128,7 @@ if (peerStudent) {
 }
 
 const topics = [`Duman ${fixture} A`, `Duman ${fixture} B`];
-const correctOptions = new Map();
+const questionsById = new Map();
 
 await step('Eğitmen soru bankasına test verilerini ekliyor', async () => {
   for (const topic of topics) {
@@ -142,27 +142,43 @@ await step('Eğitmen soru bankasına test verilerini ekliyor', async () => {
       };
       const question = await instructor('POST', '/api/questions', { body });
       assert.ok(question.id);
-      correctOptions.set(question.id, correctIndex);
+      questionsById.set(question.id, { correctIndex, difficulty });
     }
   }
   const questions = await instructor('GET', '/api/questions');
-  for (const [id, correctIndex] of correctOptions) {
-    assert.equal(questions.find((question) => question.id === id)?.correctIndex, correctIndex);
+  for (const [id, expected] of questionsById) {
+    const question = questions.find((entry) => entry.id === id);
+    assert.equal(question?.correctIndex, expected.correctIndex);
+    assert.equal(question.difficulty, expected.difficulty);
   }
 });
 
-async function createExam(mode, { published = true, durationMinutes = 5 } = {}) {
-  const body = {
+function examAccess(opensIn = -60_000, closesIn = 600_000, studentEmails = [studentEmail]) {
+  const now = Date.now();
+  return {
+    opensAt: new Date(now + opensIn).toISOString(),
+    closesAt: new Date(now + closesIn).toISOString(),
+    studentEmails,
+  };
+}
+
+function examRequest(mode, { published = true, durationMinutes = 5, access = examAccess() } = {}) {
+  return {
     title: `Duman testi ${fixture} ${mode}`,
     mode,
     durationMinutes,
     topicQuotas: topics.map((topic) => ({ topic, count: 2 })),
     published,
+    ...access,
   };
+}
+
+async function createExam(mode, options) {
+  const body = examRequest(mode, options);
   const exam = await instructor('POST', '/api/exams', { body });
   assert.ok(exam.id);
   assert.equal(exam.mode, mode);
-  assert.equal(exam.published, published);
+  assert.equal(exam.published, body.published);
   assert.equal(exam.questionCount, 4);
   return exam;
 }
@@ -174,14 +190,14 @@ function startExam(exam, actor = student) {
 function getQuestion(session) {
   const question = session.currentQuestion;
   assert.ok(question, 'Aktif oturumda soru bulunmalı.');
-  assert.deepEqual(Object.keys(question).sort(), ['difficulty', 'id', 'options', 'prompt', 'topic']);
-  assert.ok(correctOptions.has(question.id), 'Soru sınavın konu kotalarından seçilmeli.');
+  assert.deepEqual(Object.keys(question).sort(), ['id', 'options', 'prompt', 'topic']);
+  assert.ok(questionsById.has(question.id), 'Soru sınavın konu kotalarından seçilmeli.');
   assert.equal(question.options.length, 4);
   return question;
 }
 
 function answerBody(question, correct) {
-  const correctIndex = correctOptions.get(question.id);
+  const { correctIndex } = questionsById.get(question.id);
   return {
     questionId: question.id,
     optionIndex: correct ? correctIndex : (correctIndex + 1) % question.options.length,
@@ -195,6 +211,24 @@ function answer(session, body, { actor = student, status = 200 } = {}) {
 
 function report(exam) {
   return instructor('GET', `/api/exams/${exam.id}/report`);
+}
+
+async function examFor(actor, exam) {
+  return (await actor('GET', '/api/exams')).find(({ id }) => id === exam.id);
+}
+
+async function assertHiddenGrade(actor, session) {
+  assert.equal((await actor('GET', `/api/sessions/${session.id}`)).result, null);
+  const result = await resultFor(actor, session);
+  assert.equal(result?.score, null);
+  assert.equal(result.correctCount, null);
+  assert.equal(result.resultsPublishedAt, null);
+  return result;
+}
+
+async function resultFor(actor, session) {
+  const results = await actor('GET', '/api/results');
+  return results.find(({ sessionId }) => sessionId === session.id);
 }
 
 const adaptive = await createExam('adaptive');
@@ -217,7 +251,7 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
   await otherInstructor('GET', `/api/exams/${adaptive.id}/report`, { status: 404 });
 
   const first = getQuestion(session);
-  assert.equal(first.difficulty, 'medium');
+  assert.equal(questionsById.get(first.id).difficulty, 'medium');
   const firstAnswer = answerBody(first, true);
   const duplicates = await Promise.all([
     answer(session, firstAnswer),
@@ -254,7 +288,7 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
   ];
   for (const [index, { difficulty, correct }] of remainingAnswers.entries()) {
     const question = getQuestion(session);
-    assert.equal(question.difficulty, difficulty);
+    assert.equal(questionsById.get(question.id).difficulty, difficulty);
     assert.ok(seen.every(({ id }) => id !== question.id));
     seen.push(question);
     session = await answer(session, answerBody(question, correct));
@@ -272,12 +306,10 @@ function submit(session) {
 const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eğitmen incelemesi', async () => {
   const completed = await submit(adaptiveSession);
   assert.equal(completed.status, 'submitted');
-  assert.deepEqual(completed.result, { score: 50, correctCount: 2, questionCount: 4 });
+  assert.equal(completed.result, null);
   assert.deepEqual(await submit(completed), completed);
 
-  const results = await student('GET', '/api/results');
-  const result = results.find(({ sessionId }) => sessionId === completed.id);
-  assert.equal(result?.score, 50);
+  const result = await assertHiddenGrade(student, completed);
   assert.equal(result.examId, adaptive.id);
   assert.ok(Number.isFinite(Date.parse(result.completedAt)));
 
@@ -306,28 +338,65 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
   assert.equal(reviewed?.reviewStatus, 'reviewed');
   assert.equal(reviewed.riskScore, 15);
   assert.equal(reviewed.score, 50);
-  return { completed, result };
+  return completed;
 });
 
 if (peerStudent) {
-  await step('İki API aynı PostgreSQL oturumunu ve sonucunu görüyor', async () => {
-    const { completed, result } = completedAdaptive;
-    const peerSession = await peerStudent('GET', `/api/sessions/${completed.id}`);
-    assert.deepEqual(peerSession, completed);
-    const peerResults = await peerStudent('GET', '/api/results');
-    assert.deepEqual(peerResults.find(({ sessionId }) => sessionId === completed.id), result);
+  await step('İki API aynı PostgreSQL oturumunu ve yayımlanmamış sonuç durumunu görüyor', async () => {
+    const peerSession = await peerStudent('GET', `/api/sessions/${completedAdaptive.id}`);
+    assert.deepEqual(peerSession, completedAdaptive);
+    await assertHiddenGrade(peerStudent, completedAdaptive);
   });
 }
 
-await step('Sabit sınav taslak, yayın ve puanlama akışı', async () => {
-  const fixed = await createExam('fixed', { published: false });
+await step('Atama, katılım aralığı ve sabit sınavın puanlanması', async () => {
+  await instructor('POST', '/api/exams', { body: examRequest('fixed', { access: null }), status: 400 });
+  const fixed = await createExam('fixed', { published: false, access: null });
   const path = `/api/exams/${fixed.id}`;
-  assert.ok(!(await student('GET', '/api/exams')).some(({ id }) => id === fixed.id));
+  assert.equal(fixed.availability, 'draft');
+  assert.equal(await examFor(student, fixed), undefined);
   await student('POST', `${path}/sessions`, { status: 404 });
+  await instructor('PATCH', `${path}/publication`, { body: { published: true }, status: 409 });
+
+  const invalidAccess = [
+    examAccess(60_000, 0),
+    examAccess(0, 60_000, []),
+    examAccess(0, 60_000, ['invalid-email']),
+    examAccess(0, 60_000, [studentEmail, studentEmail.toUpperCase()]),
+    examAccess(0, 60_000, ['missing-student@exam-test.invalid']),
+    examAccess(0, 60_000, [instructorEmail]),
+    examAccess(0, 60_000, Array.from({ length: 101 }, (_, index) => `student-${index}@exam-test.invalid`)),
+  ];
+  for (const body of invalidAccess) {
+    await instructor('PATCH', `${path}/access`, { body, status: 400 });
+  }
+  await otherInstructor('PATCH', `${path}/access`, { body: examAccess(), status: 404 });
+
+  const upcoming = examAccess(60_000, 600_000);
+  const configured = await instructor('PATCH', `${path}/access`, { body: upcoming });
+  assert.deepEqual(configured.studentEmails, [studentEmail]);
+  assert.equal(Date.parse(configured.opensAt), Date.parse(upcoming.opensAt));
   await instructor('PATCH', `${path}/publication`, { body: { published: true } });
-  assert.ok((await student('GET', '/api/exams')).some(({ id }) => id === fixed.id));
+  const listed = await examFor(student, fixed);
+  assert.equal(listed?.availability, 'upcoming');
+  assert.deepEqual(listed.studentEmails, []);
+  assert.equal(listed.hasAttempts, false);
+  assert.equal(await examFor(otherStudent, fixed), undefined);
+  await student('POST', `${path}/sessions`, { status: 409 });
+  await otherStudent('POST', `${path}/sessions`, { status: 404 });
+  await instructor('PATCH', `${path}/access`, { body: examAccess(), status: 409 });
+
+  await instructor('PATCH', `${path}/publication`, { body: { published: false } });
+  await instructor('PATCH', `${path}/access`, { body: examAccess() });
+  await instructor('PATCH', `${path}/publication`, { body: { published: true } });
+  assert.equal((await examFor(student, fixed))?.availability, 'open');
 
   let session = await startExam(fixed);
+  const inProgress = await examFor(student, fixed);
+  assert.equal(inProgress?.availability, 'in_progress');
+  assert.equal(inProgress.hasAttempts, true);
+  await instructor('PATCH', `${path}/access`, { body: examAccess(), status: 409 });
+  await instructor('PATCH', `${path}/publication`, { body: { published: false }, status: 409 });
   const riskEvents = Array.from({ length: 11 }, () => ({ eventId: randomUUID(), type: 'fullscreen_exit' }));
   await Promise.all(riskEvents.map((body) => student('POST', `/api/sessions/${session.id}/events`, { body, status: 204 })));
   for (let index = 0; index < fixed.questionCount; index += 1) {
@@ -335,11 +404,59 @@ await step('Sabit sınav taslak, yayın ve puanlama akışı', async () => {
   }
   const completed = await submit(session);
   assert.equal(completed.status, 'submitted');
-  assert.equal(completed.result.score, 100);
+  assert.equal(completed.result, null);
   assert.deepEqual(await startExam(fixed), completed);
+  assert.equal((await examFor(student, fixed))?.availability, 'completed');
   const statistics = await report(fixed);
   assert.equal(statistics.attemptCount, 1);
   assert.equal(statistics.attempts[0].riskScore, 100);
+  assert.equal(statistics.attempts[0].score, 100);
+});
+
+await step('Kapanıştan sonra yalnızca sınav sahibi notları yayımlayabiliyor', async () => {
+  const access = examAccess(-60_000, 8_000, [studentEmail, otherStudentEmail]);
+  const [graded, unattended] = await Promise.all([
+    createExam('fixed', { access }), createExam('fixed', { access }),
+  ]);
+  const session = await startExam(graded);
+  assert.equal(Date.parse(session.deadline), Date.parse(access.closesAt));
+  const accepted = answerBody(getQuestion(session), true);
+  const answered = await answer(session, accepted);
+  assert.equal(answered.answeredCount, 1);
+  const completed = await submit(answered);
+  assert.equal(completed.status, 'submitted');
+  assert.equal(completed.result, null);
+  const otherEnrollment = await examFor(otherStudent, graded);
+  assert.equal(otherEnrollment?.availability, 'open');
+  assert.equal(otherEnrollment.hasAttempts, false);
+  assert.deepEqual(otherEnrollment.studentEmails, []);
+
+  const publicationPath = `/api/exams/${graded.id}/results-publication`;
+  await instructor('PATCH', publicationPath, { status: 409 });
+  await otherInstructor('PATCH', publicationPath, { status: 404 });
+  await student('PATCH', publicationPath, { status: 403 });
+  assert.equal((await startExam(graded)).result, null);
+  assert.equal((await answer(completed, accepted)).result, null);
+  await assertHiddenGrade(student, completed);
+  if (peerStudent) await assertHiddenGrade(peerStudent, completed);
+  assert.equal((await report(graded)).attempts[0].score, 25);
+
+  await delay(Math.max(0, Date.parse(access.closesAt) - Date.now() + 200));
+  assert.equal((await examFor(student, unattended))?.availability, 'closed');
+  await student('POST', `/api/exams/${unattended.id}/sessions`, { status: 409 });
+  await instructor('PATCH', `/api/exams/${unattended.id}/results-publication`, { status: 409 });
+
+  const released = await instructor('PATCH', publicationPath);
+  assert.ok(Date.parse(released.resultsPublishedAt) >= Date.parse(access.closesAt));
+  const reader = peerStudent ?? student;
+  const publishedSession = await reader('GET', `/api/sessions/${completed.id}`);
+  assert.deepEqual(publishedSession.result, { score: 25, correctCount: 1, questionCount: 4 });
+  const result = await resultFor(reader, completed);
+  assert.equal(result?.score, 25);
+  assert.equal(result.correctCount, 1);
+  assert.equal(result.resultsPublishedAt, released.resultsPublishedAt);
+  assert.equal((await examFor(reader, graded))?.resultsPublishedAt, released.resultsPublishedAt);
+  assert.equal(await resultFor(otherStudent, completed), undefined);
 });
 
 if (process.env.SMOKE_DEADLINE === '1') {
@@ -356,9 +473,9 @@ if (process.env.SMOKE_DEADLINE === '1') {
     assert.deepEqual(rejected, expired);
     assert.equal(expired.status, 'expired');
     assert.equal(expired.answeredCount, 0);
-    assert.equal(expired.result.score, 0);
-    const results = await student('GET', '/api/results');
-    assert.equal(results.find(({ sessionId }) => sessionId === expired.id)?.score, 0);
+    assert.equal(expired.result, null);
+    await assertHiddenGrade(student, expired);
+    assert.equal((await report(timed)).attempts[0].score, 0);
   });
 }
 

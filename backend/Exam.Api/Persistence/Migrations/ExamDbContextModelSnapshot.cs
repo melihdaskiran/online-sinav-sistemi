@@ -77,10 +77,28 @@ namespace Exam.Api.Persistence.Migrations
                     b.ToTable("security_events", (string)null);
                 });
 
+            modelBuilder.Entity("Exam.Api.ExamAssignment", b =>
+                {
+                    b.Property<string>("ExamId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StudentId")
+                        .HasColumnType("text");
+
+                    b.HasKey("ExamId", "StudentId");
+
+                    b.HasIndex("StudentId");
+
+                    b.ToTable("exam_assignments", (string)null);
+                });
+
             modelBuilder.Entity("Exam.Api.ExamDefinition", b =>
                 {
                     b.Property<string>("Id")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ClosesAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("DurationMinutes")
                         .HasColumnType("integer");
@@ -93,12 +111,18 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("OpensAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("Published")
                         .HasColumnType("boolean");
 
                     b.Property<string>("QuestionPool")
                         .IsRequired()
                         .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("ResultsPublishedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -112,7 +136,14 @@ namespace Exam.Api.Persistence.Migrations
 
                     b.HasIndex("InstructorId");
 
-                    b.ToTable("exams", (string)null);
+                    b.ToTable("exams", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_exams_access_window", "(\"OpensAt\" IS NULL AND \"ClosesAt\" IS NULL) OR (\"OpensAt\" IS NOT NULL AND \"ClosesAt\" IS NOT NULL AND \"OpensAt\" < \"ClosesAt\")");
+
+                            t.HasCheckConstraint("CK_exams_published_window", "NOT \"Published\" OR (\"OpensAt\" IS NOT NULL AND \"ClosesAt\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_exams_results_publication", "(\"ResultsPublishedAt\" IS NULL OR \"ClosesAt\" IS NULL OR \"ResultsPublishedAt\" >= \"ClosesAt\")");
+                        });
                 });
 
             modelBuilder.Entity("Exam.Api.ExamUser", b =>
@@ -285,6 +316,21 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Exam.Api.ExamAssignment", b =>
+                {
+                    b.HasOne("Exam.Api.ExamDefinition", null)
+                        .WithMany("Assignments")
+                        .HasForeignKey("ExamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Exam.Api.ExamDefinition", b =>
                 {
                     b.HasOne("Exam.Api.ExamUser", null)
@@ -340,6 +386,11 @@ namespace Exam.Api.Persistence.Migrations
                         .HasForeignKey("StudentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Exam.Api.ExamDefinition", b =>
+                {
+                    b.Navigation("Assignments");
                 });
 
             modelBuilder.Entity("Exam.Api.SessionRecord", b =>

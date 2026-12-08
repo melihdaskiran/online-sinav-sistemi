@@ -3,19 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const baseUrl = new URL(process.argv[2] ?? process.env.SMOKE_BASE_URL ?? 'http://127.0.0.1:5000');
+const peerUrl = process.env.SMOKE_PEER_URL ? new URL(process.env.SMOKE_PEER_URL) : null;
 const fixture = randomUUID().slice(0, 8);
 const password = 'SinavDemo123!';
 
-function client() {
+if (peerUrl) {
+  assert.notEqual(peerUrl.origin, baseUrl.origin, 'SMOKE_PEER_URL ikinci API sürecine işaret etmeli.');
+}
+
+function client(origin = baseUrl) {
   let cookie;
 
   return async (method, path, { body, headers, status = 200 } = {}) => {
-    const url = new URL(path, baseUrl);
+    const url = new URL(path, origin);
     const response = await fetch(url, {
       method,
       headers: {
         Accept: 'application/json',
-        Origin: baseUrl.origin,
+        Origin: origin.origin,
         ...(cookie && { Cookie: cookie }),
         ...(!['GET', 'HEAD', 'OPTIONS'].includes(method) && { 'X-Exam-Request': '1' }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
@@ -30,7 +35,7 @@ function client() {
     if (loginCookie) cookie = loginCookie.split(';', 1)[0];
 
     const content = await response.text();
-    const message = `${method} ${path} → ${response.status}${content ? ` ${content.slice(0, 400)}` : ''}`;
+    const message = `${method} ${url.origin}${path} → ${response.status}${content ? ` ${content.slice(0, 400)}` : ''}`;
     assert.equal(response.status, status, message);
 
     return content && response.headers.get('content-type')?.includes('json')
@@ -57,6 +62,7 @@ const anonymous = client();
 const admin = client();
 const instructor = client();
 const student = client();
+const peerStudent = peerUrl ? client(peerUrl) : null;
 
 await step('Sağlık, oturum ve rol denetimleri', async () => {
   const health = await anonymous('GET', '/api/health');
@@ -81,6 +87,16 @@ await step('Sağlık, oturum ve rol denetimleri', async () => {
   await student('GET', '/api/users', { status: 403 });
   await student('GET', '/api/questions', { status: 403 });
 });
+
+if (peerStudent) {
+  await step('İkinci API sağlıklı ve bağımsız oturum açılabiliyor', async () => {
+    assert.equal((await peerStudent('GET', '/api/health')).status, 'ok');
+    await peerStudent('GET', '/api/auth/me', { status: 401 });
+    const primaryUser = await student('GET', '/api/auth/me');
+    const peerUser = await login(peerStudent, 'ogrenci@sinav.local', 'student');
+    assert.deepEqual(peerUser, primaryUser);
+  });
+}
 
 const topics = [`Duman ${fixture} A`, `Duman ${fixture} B`];
 const correctOptions = new Map();
@@ -122,8 +138,8 @@ async function createExam(mode, { published = true, durationMinutes = 5 } = {}) 
   return exam;
 }
 
-function startExam(exam) {
-  return student('POST', `/api/exams/${exam.id}/sessions`);
+function startExam(exam, actor = student) {
+  return actor('POST', `/api/exams/${exam.id}/sessions`);
 }
 
 function getQuestion(session) {
@@ -144,8 +160,8 @@ function answerBody(question, correct) {
   };
 }
 
-function answer(session, body, status = 200) {
-  return student('POST', `/api/sessions/${session.id}/answers`, { body, status });
+function answer(session, body, { actor = student, status = 200 } = {}) {
+  return actor('POST', `/api/sessions/${session.id}/answers`, { body, status });
 }
 
 function report(exam) {
@@ -155,7 +171,13 @@ function report(exam) {
 const adaptive = await createExam('adaptive');
 const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve konu dağılımı', async () => {
   const startedAt = Date.now();
-  let session = await startExam(adaptive);
+  const sessions = peerStudent
+    ? await Promise.all([startExam(adaptive), startExam(adaptive, peerStudent)])
+    : [await startExam(adaptive)];
+  let [session] = sessions;
+  if (peerStudent) {
+    assert.deepEqual(sessions[1], session, 'Eşzamanlı başlatma iki süreçte aynı oturumu döndürmeli.');
+  }
   assert.equal(session.status, 'active');
   const deadline = Date.parse(session.deadline);
   assert.ok(Math.abs(deadline - startedAt - adaptive.durationMinutes * 60_000) < 15_000);
@@ -166,17 +188,27 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
   const first = getQuestion(session);
   assert.equal(first.difficulty, 'medium');
   const firstAnswer = answerBody(first, true);
-  const duplicates = await Promise.all([answer(session, firstAnswer), answer(session, firstAnswer)]);
+  const duplicates = await Promise.all([
+    answer(session, firstAnswer),
+    answer(session, firstAnswer, { actor: peerStudent ?? student }),
+  ]);
   assert.deepEqual(duplicates[0], duplicates[1]);
   [session] = duplicates;
   assert.equal(session.answeredCount, 1);
-  await answer(session, { ...firstAnswer, requestId: randomUUID() }, 409);
-  await answer(session, { ...firstAnswer, optionIndex: (firstAnswer.optionIndex + 1) % first.options.length }, 409);
+  await answer(session, { ...firstAnswer, requestId: randomUUID() }, { status: 409 });
+  await answer(session, {
+    ...firstAnswer, optionIndex: (firstAnswer.optionIndex + 1) % first.options.length,
+  }, { status: 409 });
   assert.deepEqual(await answer(session, firstAnswer), session);
 
   const eventPath = `/api/sessions/${session.id}/events`;
   const tabEvent = { eventId: randomUUID(), type: 'tab_hidden' };
-  for (const body of [tabEvent, tabEvent, { eventId: randomUUID(), type: 'fullscreen_exit' }, {
+  const tabRequest = { body: tabEvent, status: 204 };
+  await Promise.all([
+    student('POST', eventPath, tabRequest),
+    (peerStudent ?? student)('POST', eventPath, tabRequest),
+  ]);
+  for (const body of [{ eventId: randomUUID(), type: 'fullscreen_exit' }, {
     eventId: randomUUID(), type: 'connection_restored',
   }]) {
     await student('POST', eventPath, { body, status: 204 });
@@ -206,7 +238,7 @@ function submit(session) {
   return student('POST', `/api/sessions/${session.id}/submit`);
 }
 
-await step('Otomatik puanlama, sonuçlar, risk ve eğitmen incelemesi', async () => {
+const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eğitmen incelemesi', async () => {
   const completed = await submit(adaptiveSession);
   assert.equal(completed.status, 'submitted');
   assert.deepEqual(completed.result, { score: 50, correctCount: 2, questionCount: 4 });
@@ -243,7 +275,18 @@ await step('Otomatik puanlama, sonuçlar, risk ve eğitmen incelemesi', async ()
   assert.equal(reviewed?.reviewStatus, 'reviewed');
   assert.equal(reviewed.riskScore, 15);
   assert.equal(reviewed.score, 50);
+  return { completed, result };
 });
+
+if (peerStudent) {
+  await step('İki API aynı PostgreSQL oturumunu ve sonucunu görüyor', async () => {
+    const { completed, result } = completedAdaptive;
+    const peerSession = await peerStudent('GET', `/api/sessions/${completed.id}`);
+    assert.deepEqual(peerSession, completed);
+    const peerResults = await peerStudent('GET', '/api/results');
+    assert.deepEqual(peerResults.find(({ sessionId }) => sessionId === completed.id), result);
+  });
+}
 
 await step('Sabit sınav taslak, yayın ve puanlama akışı', async () => {
   const fixed = await createExam('fixed', { published: false });
@@ -277,7 +320,7 @@ if (process.env.SMOKE_DEADLINE === '1') {
     assert.ok(remaining > 0 && remaining <= 65_000);
     console.log('  Bir dakikalık sınav süresinin dolması bekleniyor.');
     await delay(remaining + 200);
-    const rejected = await answer(session, request);
+    const rejected = await answer(session, request, { actor: peerStudent ?? student });
     const expired = await student('GET', `/api/sessions/${session.id}`);
     assert.deepEqual(rejected, expired);
     assert.equal(expired.status, 'expired');
@@ -291,4 +334,8 @@ if (process.env.SMOKE_DEADLINE === '1') {
 await step('Çıkış oturumu kapatıyor', async () => {
   await student('POST', '/api/auth/logout', { status: 204 });
   await student('GET', '/api/auth/me', { status: 401 });
+  if (peerStudent) {
+    await peerStudent('POST', '/api/auth/logout', { status: 204 });
+    await peerStudent('GET', '/api/auth/me', { status: 401 });
+  }
 });

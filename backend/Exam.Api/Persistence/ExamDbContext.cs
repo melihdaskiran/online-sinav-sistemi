@@ -1,0 +1,122 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Design;
+
+namespace Exam.Api;
+
+internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : DbContext(options)
+{
+    private static readonly ValueComparer<TopicQuota[]> TopicQuotasComparer = new(
+        (first, second) => first == second || first != null && second != null && first.SequenceEqual(second),
+        quotas => quotas.Aggregate(0, (hash, quota) => HashCode.Combine(hash, quota)),
+        quotas => quotas.ToArray());
+
+    private static readonly ValueComparer<Question[]> QuestionPoolComparer = new(
+        (first, second) => SameQuestionPool(first, second),
+        questions => questions.Aggregate(0, (hash, question) => HashCode.Combine(hash, question.Id)),
+        questions => SnapshotQuestionPool(questions));
+
+    public DbSet<ExamUser> Users => Set<ExamUser>();
+    public DbSet<Question> Questions => Set<Question>();
+    public DbSet<ExamDefinition> Exams => Set<ExamDefinition>();
+    public DbSet<SessionRecord> Sessions => Set<SessionRecord>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ExamUser>(user =>
+        {
+            user.ToTable("users");
+            user.HasIndex(item => item.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<Question>(question =>
+        {
+            question.ToTable("questions");
+            question.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ExamDefinition>(exam =>
+        {
+            exam.ToTable("exams");
+            exam.Ignore(item => item.QuestionCount);
+            exam.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            exam.Property(item => item.TopicQuotas)
+                .HasConversion(
+                    quotas => JsonSerializer.Serialize(quotas, ExamStateFile.JsonOptions),
+                    json => JsonSerializer.Deserialize<TopicQuota[]>(json, ExamStateFile.JsonOptions)!,
+                    TopicQuotasComparer)
+                .HasColumnType("jsonb");
+            exam.Property(item => item.QuestionPool)
+                .HasConversion(
+                    questions => JsonSerializer.Serialize(questions, ExamStateFile.JsonOptions),
+                    json => JsonSerializer.Deserialize<Question[]>(json, ExamStateFile.JsonOptions)!,
+                    QuestionPoolComparer)
+                .HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<SessionRecord>(session =>
+        {
+            session.ToTable("exam_sessions");
+            session.HasIndex(item => new { item.ExamId, item.StudentId }).IsUnique();
+            session.HasOne<ExamDefinition>().WithMany().HasForeignKey(item => item.ExamId)
+                .OnDelete(DeleteBehavior.Restrict);
+            session.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            session.HasMany(item => item.SelectedQuestions).WithOne().HasForeignKey(item => item.SessionId);
+            session.HasMany(item => item.Answers).WithOne().HasForeignKey(item => item.SessionId);
+            session.HasMany(item => item.Events).WithOne().HasForeignKey(item => item.SessionId);
+        });
+
+        modelBuilder.Entity<SessionQuestionRecord>(question =>
+        {
+            question.ToTable("session_questions");
+            question.HasKey(item => new { item.SessionId, item.QuestionId });
+            question.HasIndex(item => new { item.SessionId, item.Position }).IsUnique();
+            question.HasOne<Question>().WithMany().HasForeignKey(item => item.QuestionId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AnswerRecord>(answer =>
+        {
+            answer.ToTable("student_answers");
+            answer.HasKey(item => new { item.SessionId, item.QuestionId });
+            answer.HasIndex(item => new { item.SessionId, item.RequestId }).IsUnique();
+            answer.HasOne<SessionQuestionRecord>().WithOne()
+                .HasForeignKey<AnswerRecord>(item => new { item.SessionId, item.QuestionId });
+        });
+
+        modelBuilder.Entity<EventRecord>(item =>
+        {
+            item.ToTable("security_events");
+            item.HasKey(entry => new { entry.SessionId, entry.Id });
+            item.HasIndex(entry => new { entry.SessionId, entry.Position }).IsUnique();
+        });
+    }
+
+    private static bool SameQuestionPool(Question[]? first, Question[]? second) =>
+        first == second || first != null && second != null && first.Length == second.Length &&
+        first.Zip(second, SameQuestion).All(equal => equal);
+
+    private static bool SameQuestion(Question first, Question second) =>
+        first == second || first.Id == second.Id && first.InstructorId == second.InstructorId &&
+        first.Prompt == second.Prompt && first.Topic == second.Topic && first.Difficulty == second.Difficulty &&
+        first.CorrectIndex == second.CorrectIndex && first.Options.SequenceEqual(second.Options);
+
+    private static Question[] SnapshotQuestionPool(Question[] questions) =>
+        questions.Select(question => question with { Options = question.Options.ToArray() }).ToArray();
+}
+
+internal sealed class ExamDbContextDesignFactory : IDesignTimeDbContextFactory<ExamDbContext>
+{
+    public ExamDbContext CreateDbContext(string[] args)
+    {
+        var options = new DbContextOptionsBuilder<ExamDbContext>();
+        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__ExamDatabase");
+        // Schema generation needs provider metadata but does not connect to a database.
+        options.UseNpgsql(connection ?? "Host=localhost;Database=exam_design");
+        return new ExamDbContext(options.Options);
+    }
+}

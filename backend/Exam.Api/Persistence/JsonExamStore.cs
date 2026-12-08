@@ -2,27 +2,18 @@ using System.Text.Json;
 
 namespace Exam.Api;
 
-internal sealed class ExamStore
+internal sealed class JsonExamStore : IExamStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
-
     private readonly Lock gate = new();
     private readonly string filePath;
     private readonly TimeProvider clock;
     private ExamState state;
 
-    public ExamStore(IConfiguration configuration, IHostEnvironment environment, TimeProvider clock)
+    public JsonExamStore(IConfiguration configuration, IHostEnvironment environment, TimeProvider clock)
     {
         this.clock = clock;
-        var configuredPath = configuration["ExamStore:Path"] ?? "data/demo-state.json";
-        filePath = Path.GetFullPath(configuredPath, environment.ContentRootPath);
-        state = File.Exists(filePath)
-            ? JsonSerializer.Deserialize<ExamState>(File.ReadAllBytes(filePath), JsonOptions)
-                ?? throw new InvalidDataException("Demo verisi okunamadı.")
-            : DemoData.Create();
+        filePath = ExamStateFile.ResolvePath(configuration, environment);
+        state = File.Exists(filePath) ? ExamStateFile.Read(filePath) : DemoData.Create();
     }
 
     public TResult Read<TResult>(Func<ExamState, TResult> query)
@@ -30,10 +21,10 @@ internal sealed class ExamStore
         lock (gate)
         {
             var now = clock.GetUtcNow();
-            if (state.Sessions.Any(session => IsExpired(session, now)))
+            if (state.Sessions.Any(session => SessionExpiry.IsExpired(session, now)))
             {
                 var working = CopyState();
-                CompleteExpired(working, now);
+                SessionExpiry.Complete(working, now);
                 Save(working);
                 state = working;
             }
@@ -48,7 +39,7 @@ internal sealed class ExamStore
             // Operate on a copy so a validation or disk failure cannot leave memory ahead of disk.
             var now = clock.GetUtcNow();
             var working = CopyState();
-            CompleteExpired(working, now);
+            SessionExpiry.Complete(working, now);
             var result = change(working, now);
             Save(working);
             state = working;
@@ -57,19 +48,7 @@ internal sealed class ExamStore
     }
 
     private ExamState CopyState() => JsonSerializer.Deserialize<ExamState>(
-        JsonSerializer.SerializeToUtf8Bytes(state, JsonOptions), JsonOptions)!;
-
-    private static bool IsExpired(ExamSession session, DateTimeOffset now) =>
-        session.Status == "active" && now >= session.Deadline;
-
-    private static void CompleteExpired(ExamState working, DateTimeOffset now)
-    {
-        foreach (var session in working.Sessions.Where(session => IsExpired(session, now)))
-        {
-            session.Status = "expired";
-            session.CompletedAt = session.Deadline;
-        }
-    }
+        JsonSerializer.SerializeToUtf8Bytes(state, ExamStateFile.JsonOptions), ExamStateFile.JsonOptions)!;
 
     private void Save(ExamState updated)
     {
@@ -80,7 +59,7 @@ internal sealed class ExamStore
         {
             using (var stream = File.Open(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, updated, JsonOptions);
+                JsonSerializer.Serialize(stream, updated, ExamStateFile.JsonOptions);
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temporaryPath, filePath, overwrite: true);

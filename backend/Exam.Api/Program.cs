@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
@@ -14,7 +15,16 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
 }
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 32 * 1024);
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<ExamStore>();
+var connection = builder.Configuration.GetConnectionString("ExamDatabase");
+if (string.IsNullOrWhiteSpace(connection))
+{
+    builder.Services.AddSingleton<IExamStore, JsonExamStore>();
+}
+else
+{
+    builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(connection));
+    builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
+}
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -38,6 +48,11 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(ExamRoles.Student, policy => policy.RequireRole(ExamRoles.Student));
 
 var app = builder.Build();
+if (!string.IsNullOrWhiteSpace(connection))
+{
+    // Complete PostgreSQL schema migration and initial seeding before serving requests.
+    _ = app.Services.GetRequiredService<IExamStore>();
+}
 app.UseForwardedHeaders();
 app.UseStatusCodePages(async context =>
 {

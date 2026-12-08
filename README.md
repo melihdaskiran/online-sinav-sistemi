@@ -39,6 +39,34 @@ npm run dev
 
 Tarayıcıda [localhost:3000](http://localhost:3000) adresini açın. Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. API başka bir adreste çalışıyorsa frontend dizinindeki `.env.local` dosyasında `BACKEND_URL` değerini ayarlayıp web sunucusunu yeniden başlatın.
 
+### PostgreSQL ile çalıştırma
+
+Standart kurulumda tek API örneği yerel JSON dosyası kullanır. PostgreSQL seçeneğini denemek için Docker Compose kurulu bir ortamda aşağıdaki komutları çalıştırın. Aynı parola ve Compose projesiyle yeniden başlatmak için seçtiğiniz yerel parolayı güvenli biçimde saklayın.
+
+```bash
+export EXAM_DB_PASSWORD="$(openssl rand -hex 24)"
+docker compose up -d --wait
+export ConnectionStrings__ExamDatabase="Host=127.0.0.1;Port=55432;Database=exam;Username=exam;Password=$EXAM_DB_PASSWORD"
+ASPNETCORE_URLS=http://127.0.0.1:5000 dotnet run --project backend/Exam.Api
+```
+
+Compose, PostgreSQL 17’yi yalnızca `127.0.0.1:55432` üzerinden açar ve veriyi `exam-db` adlı volume’da saklar. İlk başlatma için uygulamaya ayrılmış boş bir veritabanı kullanın. Yerel portu değiştirmek için `EXAM_DB_PORT` ile bağlantı dizesindeki `Port` değerini birlikte güncelleyin. Web uygulamasını aynı kurulum komutuyla başlatabilirsiniz.
+
+```bash
+docker compose stop db
+```
+
+**Mevcut JSON verisini aktarma**
+
+JSON kullanan API örneğini durdurun ve veriyi yedekleyin. PostgreSQL bağlantı dizesi ayarlı ve hedef veritabanı boşken API’yi aşağıdaki gibi başlatın.
+
+```bash
+ExamStore__ImportJson=true ExamStore__Path=/mutlak/yol/demo-state.json \
+  ASPNETCORE_URLS=http://127.0.0.1:5000 dotnet run --project backend/Exam.Api
+```
+
+API başlangıçta EF Core şema göçlerini uygular. Boş veritabanında içe aktarma seçiliyse kullanıcıları, soruları, sınavları, oturumları, cevapları ve olayları JSON dosyasından alır. İçe aktarma seçili değilse örnek veriyle başlar. Aktarım tamamlanınca `ExamStore__ImportJson` ayarını kaldırabilirsiniz. Kaynak dosya yerinde kalır, sonraki açılışlarda PostgreSQL’deki veri kullanılır.
+
 ### Demo hesapları
 
 Tüm demo hesaplarında parola `SinavDemo123!`. Giriş ekranında rol düğmeleri ilgili demo hesabıyla doğrudan oturum açar.
@@ -68,7 +96,7 @@ flowchart LR
     Api --> Identity["Kimlik ve rol denetimi"]
     Api --> Exam["Soru bankası, sınav ve oturum"]
     Api --> Analysis["Adaptif seçim, risk ve raporlama"]
-    Identity --> Store[("Tek süreçli JSON veri deposu")]
+    Identity --> Store[("PostgreSQL / yerel JSON")]
     Exam --> Store
     Analysis --> Store
 ```
@@ -81,7 +109,9 @@ flowchart LR
 
 Kimlik doğrulama için `HttpOnly` oturum çerezi kullanılır. Sunucu rolü ve kayıt sahipliğini kontrol eder. Durum değiştiren API isteklerinde `X-Exam-Request: 1` başlığı gerekir. Şıkların cevap anahtarı eğitmenin soru bankasında bulunur. Öğrenciye soru metni, konu, zorluk ve şıklar iletilir. API yeniden başlatıldığında kullanıcı yeniden giriş yaparak kayıtlı sınavına dönebilir.
 
-İlk sürüm tek API sürecinde dosya tabanlı saklama kullanır. Yazmalar sıraya alınır ve dosya atomik olarak değiştirilir. Varsayılan `backend/Exam.Api/data/demo-state.json` dosyası ilk veri değişikliğinde oluşturulur ve kullanıcı, soru, sınav, oturum ve olay verilerini saklar. Yeni bir demo için API’yi durdurup dosyayı yedek konuma taşıyabilir veya `ExamStore__Path` ortam değişkenine farklı bir mutlak yol verebilirsiniz. Birden fazla API örneği ve yüksek eşzamanlılık için PostgreSQL’e geçiş planlanır.
+Yerel JSON modunda yazmalar tek API sürecinde sıraya alınır ve dosya atomik olarak değiştirilir. Varsayılan `backend/Exam.Api/data/demo-state.json` dosyası ilk veri değişikliğinde oluşturulur. Yeni bir demo için API’yi durdurup dosyayı yedek konuma taşıyabilir veya `ExamStore__Path` ortam değişkenine farklı bir mutlak yol verebilirsiniz.
+
+PostgreSQL modunda EF Core, oturum başına soru ve istek kimliği tekilliğini ve aynı öğrenci ile sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve olaylar ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. API örnekleri ortak veritabanındaki işlemleri bir PostgreSQL danışma kilidiyle sıraya alır. Yük testi sonuçlarına göre kilidin kapsamı ve sorgular daraltılabilir.
 
 ## Sınav kuralları
 
@@ -139,7 +169,7 @@ npm --prefix frontend run build
 node scripts/smoke.mjs
 ```
 
-Entegrasyon betiğini ayrı bir demo veri dosyasıyla çalışan API’ye karşı çalıştırın. Betik soru, sınav ve oturum kayıtları oluşturur. Kontroller öğrenci ve eğitmen yetkilerini, adaptif soru geçişlerini, yinelenen cevapları, olay puanını ve sonuç akışını kapsar. Kendi API veya web adresinize karşı çalıştırmak için URL’yi ilk argüman olarak ekleyin. Süre dolumu kontrolünü de çalıştırmak için `SMOKE_DEADLINE=1` kullanın. Bu seçenek yaklaşık bir dakika ekler.
+Entegrasyon betiğini ayrı bir demo veri dosyası veya test veritabanıyla çalışan API’ye karşı çalıştırın. Betik soru, sınav ve oturum kayıtları oluşturur. Kontroller öğrenci ve eğitmen yetkilerini, adaptif soru geçişlerini, yinelenen cevapları, olay puanını ve sonuç akışını kapsar. Kendi API veya web adresinize karşı çalıştırmak için URL’yi ilk argüman olarak ekleyin. Süre dolumu kontrolünü de çalıştırmak için `SMOKE_DEADLINE=1` kullanın. Bu seçenek yaklaşık bir dakika ekler.
 
 Örneğin aşağıdaki ilk komutu bir terminalde, ikinci komutu başka bir terminalde çalıştırın.
 
@@ -148,16 +178,21 @@ ASPNETCORE_URLS=http://127.0.0.1:5077 ExamStore__Path=/tmp/online-sinav-smoke/st
 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 ```
 
+İki API örneği aynı test veritabanını kullanırken süreçler arası yarışları da çalıştırabilirsiniz. İki ayrı terminalde aynı `ConnectionStrings__ExamDatabase` değeriyle API’yi sırasıyla `5077` ve `5078` portlarında başlatın. Test, her örnekte ayrı oturum çerezi alır ve eşzamanlı sınav başlatma, cevap ve olay gönderme isteklerinin tek kayıt oluşturduğunu doğrular. Yük dengeleyicinin arkasındaki API örneklerinde aynı çerezi kullanmak için paylaşılan ASP.NET Core Data Protection anahtar deposu gerekir.
+
+```bash
+SMOKE_PEER_URL=http://127.0.0.1:5078 node scripts/smoke.mjs http://127.0.0.1:5077
+```
+
 ## Geliştirme önerileri
 
 | Öncelik | Öneri | Doğrulama |
 | --- | --- | --- |
-| P0 | JSON saklama katmanını EF Core ve PostgreSQL’e taşı. Öğrenci ve sınav, oturum ve soru, oturum ve istek kimliği çiftlerine benzersiz kısıt ekle. | Eşzamanlı oturum ve cevap isteklerinde tek geçerli kayıt oluştuğunu doğrula. |
 | P0 | ASP.NET Core Identity ile kullanıcı yönetimi, parola sıfırlama, giriş hız sınırı ve denetim geçmişi ekle. Ders katılımcısı, açılış zamanı ve kapanış zamanı tanımla. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
 | P1 | Sabit ve adaptif seçim için aynı cevap örüntülerini kullanan tekrarlanabilir simülasyon hazırla. Zorluk dizisini, konu kapsamasını ve soru tekrarını ölç. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
 | P1 | Sabit sınavda yeterli veriyle düzeltilmiş madde-toplam korelasyonunu ve örneklem büyüklüğünü göster. CSV/PDF dışa aktarımı ekle. | Küçük ve değişkenliği sıfır olan örneklemlerde hesaplamayı gizle. |
-| P2 | SignalR ile oturum akışı, Docker Compose ile tekrarlanabilir ortam ve k6 ile 50, 100 ve 200 eşzamanlı kullanıcı senaryosu ekle. | Her yük seviyesinde p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
+| P2 | SignalR ile oturum akışı ve k6 ile 50, 100 ve 200 eşzamanlı kullanıcı senaryosu ekle. | Her yük seviyesinde p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
 
 İlk pilot için en yararlı gösterge, yeniden bağlanma ve yinelenen istek sonrasında her soruya tek geçerli yanıt kaldığını gösteren uçtan uca bir senaryodur. Kurumsal denemeden önce gerçek kullanıcı kimliği yönetimi, sonuç erişim politikası, veri saklama süresi ve erişilebilirlik denetimi tamamlanmalıdır.
 

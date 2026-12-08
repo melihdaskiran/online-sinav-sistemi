@@ -66,11 +66,6 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .login-card h2 { margin-bottom: .5rem; font-size: 2.12rem; }
 .login-form { display: grid; gap: 1rem; margin-top: 1.7rem; }
 .login-submit { justify-content: space-between; min-height: 46px; }
-.demo-login { margin-top: 1.45rem; border-top: 1px solid var(--line); padding-top: 1.1rem; }
-.demo-login > p { margin-bottom: .65rem; color: var(--muted); font-size: .82rem; font-weight: 650; }
-.demo-roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
-.demo-role { display: flex; min-width: 0; min-height: 64px; flex-direction: column; align-items: center; justify-content: center; gap: .32rem; border: 1px solid var(--line); border-radius: 9px; background: #f8faff; padding: .5rem .25rem; color: #24477d; font-size: .8rem; font-weight: 680; }
-.demo-role:hover:not(:disabled), .demo-role-selected { border-color: #9eb7ec; background: #eef3ff; }
 
 .dashboard-shell { display: grid; min-height: 100svh; grid-template-columns: 236px minmax(0, 1fr); }
 .skip-link { position: fixed; top: .7rem; left: .7rem; z-index: 10; transform: translateY(-180%); border-radius: 7px; background: white; padding: .6rem 1rem; }

@@ -2,15 +2,18 @@ services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: exam
-      POSTGRES_USER: exam
-      POSTGRES_PASSWORD: ${EXAM_DB_PASSWORD:?Set EXAM_DB_PASSWORD before starting PostgreSQL}
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${EXAM_DB_SUPERUSER_PASSWORD:?Set EXAM_DB_SUPERUSER_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      EXAM_DB_PASSWORD: ${EXAM_DB_PASSWORD:?Set EXAM_DB_PASSWORD}
     ports:
       - "127.0.0.1:${EXAM_DB_PORT:-55432}:5432"
     volumes:
       - exam-db:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/01-exam.sh:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "exam", "-d", "exam"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "exam", "-d", "exam"]
       interval: 2s
       timeout: 3s
       retries: 15

@@ -1,12 +1,12 @@
 # Online Sınav Sistemi
 
-Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi MVP’si. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
+Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
 
 ## Neler çalışıyor?
 
-| Rol | Demo akışı |
+| Rol | Kullanım |
 | --- | --- |
-| Yönetici | Demo kullanıcılarını ve rollerini listeler. |
+| Yönetici | Kullanıcı oluşturur ve rolleri listeler. |
 | Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, taslağı yayımlar, sonuç ve risk olaylarını inceler. |
 | Öğrenci | Yayımlanmış sınavı başlatır veya mevcut oturuma döner, her yanıtı sunucuya kaydeder, sınavı teslim eder ve sonucunu görür. |
 
@@ -14,78 +14,57 @@ Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir 
 
 ## Kurulum
 
-**Gereksinimler**
+Gereksinimler [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), [Node.js 22 veya 24 LTS](https://nodejs.org/), npm ve PostgreSQL 17. Yerel veritabanı için Docker Compose kullanabilirsiniz. Uygulama başladığında ilk yönetici dışında kullanıcı, soru veya sınav kaydı oluşturmaz.
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- [Node.js](https://nodejs.org/) 22 veya 24 LTS ve npm
+### PostgreSQL
 
-Projenin kök dizininde iki terminal açın.
+İlk kurulumda proje kökünde bir terminal açın. Sonraki başlatmalarda aynı Compose projesini ve aynı parolaları kullanın.
 
-**Terminal 1 — API**
+~~~bash
+umask 077
+export EXAM_DB_PASSWORD="$(openssl rand -hex 24)"
+export EXAM_DB_SUPERUSER_PASSWORD="$(openssl rand -hex 24)"
+docker compose -p online-sinav up -d --wait
+export ConnectionStrings__ExamDatabase="Host=127.0.0.1;Port=55432;Database=exam;Username=exam;Password=$EXAM_DB_PASSWORD"
+~~~
 
-```bash
+PostgreSQL, yerel 55432 portunu ve kalıcı `exam-db` volume’unu kullanır. Uygulama, ilk açılışta oluşturulan ayrı `exam` rolüyle bağlanır. Süper kullanıcı parolasını uygulama yapılandırmasına eklemeyin. Parolaları gizli yapılandırmada saklayın. Port değişirse `EXAM_DB_PORT` ile bağlantı dizesindeki portu birlikte değiştirin.
+
+Mevcut bir PostgreSQL sunucusunda uygulamaya ayrılmış bir veritabanı ve EF Core göçlerini uygulayabilecek bir rol oluşturun. Uzak sunucularda doğrulanmış TLS bağlantısı kullanın. Önceki demo veritabanını ayrı bir arşiv olarak saklayabilirsiniz. Eski örnek hesaplar algılanırsa bu sürüm açılışı durdurur. Mevcut gerçek hesaplar ve sınav kayıtları PostgreSQL şema göçleriyle korunur.
+
+### İlk yönetici ve API
+
+E-posta ve ad değerlerini kendi hesabınıza göre girin. Parola 14–256 karakter arasında olmalıdır. İlk açılıştan sonra üç bootstrap değişkenini kaldırabilirsiniz. Ayarları tekrar vermek mevcut hesapları güncellemez.
+
+~~~bash
+export ExamBootstrap__Email='yonetici@kurumunuz.example'
+export ExamBootstrap__Name='Sistem Yöneticisi'
+read -rsp 'İlk yönetici parolası: ' ExamBootstrap__Password
+printf '\n'
+export ExamBootstrap__Password
+
+mkdir -m 700 -p backend/Exam.Api/.keys
+export ExamSecurity__DataProtectionKeyPath="$PWD/backend/Exam.Api/.keys"
+export ExamSecurity__PublicOrigin=http://127.0.0.1:3000
+export ExamSecurity__AllowInsecureHttp=true
 ASPNETCORE_URLS=http://127.0.0.1:5000 dotnet run --project backend/Exam.Api
-```
+~~~
 
-PowerShell’de ilk satır için `$env:ASPNETCORE_URLS = 'http://127.0.0.1:5000'` değerini ayarlayın ve `dotnet run --project backend/Exam.Api` komutunu çalıştırın. Durum denetimi için `http://127.0.0.1:5000/api/health` adresini kullanabilirsiniz.
+Yerel HTTP seçeneği yalnızca loopback web adreslerine izin verir. Üretimde `ExamSecurity__PublicOrigin` değerine kullanıcıların açtığı HTTPS adresini girin, HTTP seçeneğini kapalı tutun ve API'yi web katmanına özel ağda çalıştırın. Data Protection anahtar dizinini Git dışında, kalıcı ve yalnızca uygulama hesabına açık bir konumda saklayın. Çoklu API örneklerinde aynı anahtar dizinini kullanın. `GET /api/health` PostgreSQL bağlantısını kontrol eder.
 
-**Terminal 2 — web**
+### Web ve ilk kullanım
 
-```bash
+İkinci terminalde çalıştırın.
+
+~~~bash
 cd frontend
 npm ci
 npm run dev
-```
+~~~
 
-Tarayıcıda [localhost:3000](http://localhost:3000) adresini açın. Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. API başka bir adreste çalışıyorsa frontend dizinindeki `.env.local` dosyasında `BACKEND_URL` değerini ayarlayıp web sunucusunu yeniden başlatın.
+[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yönetici panelinden eğitmen ve öğrenci hesaplarını oluşturun. Kullanıcılar ilk girişlerinden sonra parolalarını değiştirebilir. Eğitmen soru bankasını doldurup sınavını yayımladığında kayıtlı öğrenciler sınava erişebilir.
 
-### PostgreSQL ile çalıştırma
-
-Standart kurulumda tek API örneği yerel JSON dosyası kullanır. PostgreSQL seçeneğini denemek için Docker Compose kurulu bir ortamda aşağıdaki komutları çalıştırın. Aynı parola ve Compose projesiyle yeniden başlatmak için seçtiğiniz yerel parolayı güvenli biçimde saklayın.
-
-```bash
-export EXAM_DB_PASSWORD="$(openssl rand -hex 24)"
-docker compose up -d --wait
-export ConnectionStrings__ExamDatabase="Host=127.0.0.1;Port=55432;Database=exam;Username=exam;Password=$EXAM_DB_PASSWORD"
-ASPNETCORE_URLS=http://127.0.0.1:5000 dotnet run --project backend/Exam.Api
-```
-
-Compose, PostgreSQL 17’yi yalnızca `127.0.0.1:55432` üzerinden açar ve veriyi `exam-db` adlı volume’da saklar. İlk başlatma için uygulamaya ayrılmış boş bir veritabanı kullanın. Yerel portu değiştirmek için `EXAM_DB_PORT` ile bağlantı dizesindeki `Port` değerini birlikte güncelleyin. Web uygulamasını aynı kurulum komutuyla başlatabilirsiniz.
-
-```bash
-docker compose stop db
-```
-
-**Mevcut JSON verisini aktarma**
-
-JSON kullanan API örneğini durdurun ve veriyi yedekleyin. PostgreSQL bağlantı dizesi ayarlı ve hedef veritabanı boşken API’yi aşağıdaki gibi başlatın.
-
-```bash
-ExamStore__ImportJson=true ExamStore__Path=/mutlak/yol/demo-state.json \
-  ASPNETCORE_URLS=http://127.0.0.1:5000 dotnet run --project backend/Exam.Api
-```
-
-API başlangıçta EF Core şema göçlerini uygular. Boş veritabanında içe aktarma seçiliyse kullanıcıları, soruları, sınavları, oturumları, cevapları ve olayları JSON dosyasından alır. İçe aktarma seçili değilse örnek veriyle başlar. Aktarım tamamlanınca `ExamStore__ImportJson` ayarını kaldırabilirsiniz. Kaynak dosya yerinde kalır, sonraki açılışlarda PostgreSQL’deki veri kullanılır.
-
-### Demo hesapları
-
-Tüm demo hesaplarında parola `SinavDemo123!`. Giriş ekranında rol düğmeleri ilgili demo hesabıyla doğrudan oturum açar.
-
-| Rol | E-posta |
-| --- | --- |
-| Öğrenci | `ogrenci@sinav.local` |
-| Eğitmen | `egitmen@sinav.local` |
-| Yönetici | `admin@sinav.local` |
-
-Demo hesapları ve örnek soru havuzu sentetiktir. Bu kurulumu yerel geliştirme ve erişimi kısıtlı sunum ortamlarında örnek verilerle kullanın.
-
-### Önerilen sunum akışı
-
-1. Öğrenci rolüyle giriş yapın ve sistemdeki adaptif sınavı başlatın. İlk soru orta zorluktadır. Cevap verdikten sonra bir sonraki sorunun zorluğunu gözlemleyin.
-2. Sınav sırasında başka bir sekmeye geçip dönün. Tarayıcı tam ekranı destekliyorsa bu modu açıp çıkın.
-3. Sınavı bitirip puanı ve doğru cevap sayısını görün. Eğitmen rolüne geçip aynı sınavın raporunu açın.
-4. Olay zaman çizelgesini ve risk puanını inceleyip oturumu incelendi olarak işaretleyin. Aynı raporda puan dağılımını ve soru bazında doğru cevap oranını karşılaştırın.
-5. Yeni bir soru ekleyin, konu kotası tanımlayarak sabit sınav oluşturun ve öğrenci panelinden yayımlandığını doğrulayın.
+Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. Gerekirse derleme ve çalıştırma ortamında `BACKEND_URL` değerini ayarlayın. Web üretim derlemesi için `npm run build` ve `npm run start` komutlarını kullanın.
 
 ## Mimari
 
@@ -96,22 +75,22 @@ flowchart LR
     Api --> Identity["Kimlik ve rol denetimi"]
     Api --> Exam["Soru bankası, sınav ve oturum"]
     Api --> Analysis["Adaptif seçim, risk ve raporlama"]
-    Identity --> Store[("PostgreSQL / yerel JSON")]
+    Identity --> Store[("PostgreSQL · EF Core")]
     Exam --> Store
     Analysis --> Store
 ```
 
 | Dizin | Sorumluluk |
 | --- | --- |
-| [backend/Exam.Api](backend/Exam.Api) | HTTP uç noktaları, sunucu tarafı sınav kuralları, demo veri deposu ve hesaplama mantığı |
+| [backend/Exam.Api](backend/Exam.Api) | HTTP uç noktaları, sunucu tarafı sınav kuralları, veri erişimi ve hesaplama mantığı |
 | [frontend](frontend) | Türkçe paneller, sınav ekranı, geri sayım, tarayıcı olayları ve rapor görünümleri |
 | [scripts](scripts) | Çalışan API’yi gerçek HTTP istekleriyle doğrulayan senaryolar |
 
-Kimlik doğrulama için `HttpOnly` oturum çerezi kullanılır. Sunucu rolü ve kayıt sahipliğini kontrol eder. Durum değiştiren API isteklerinde `X-Exam-Request: 1` başlığı gerekir. Şıkların cevap anahtarı eğitmenin soru bankasında bulunur. Öğrenciye soru metni, konu, zorluk ve şıklar iletilir. API yeniden başlatıldığında kullanıcı yeniden giriş yaparak kayıtlı sınavına dönebilir.
+Parolalar ASP.NET Core Identity parola özetleyicisiyle saklanır. Kimlik doğrulama çerezi `HttpOnly`, `SameSite=Strict` ve HTTPS üzerinde `Secure` olarak ayarlanır. Çerezdeki oturum PostgreSQL’de doğrulanır. Çıkış ilgili oturumu, parola değişikliği hesabın tüm oturumlarını iptal eder. Giriş denemeleri API örneği başına kaynak ve hesap bazında sınırlandırılır. Durum değiştiren isteklerde `X-Exam-Request: 1` başlığı ve tarayıcıdan gelen `Origin` adresinin yapılandırmayla eşleşmesi gerekir.
 
-Yerel JSON modunda yazmalar tek API sürecinde sıraya alınır ve dosya atomik olarak değiştirilir. Varsayılan `backend/Exam.Api/data/demo-state.json` dosyası ilk veri değişikliğinde oluşturulur. Yeni bir demo için API’yi durdurup dosyayı yedek konuma taşıyabilir veya `ExamStore__Path` ortam değişkenine farklı bir mutlak yol verebilirsiniz.
+Sunucu her istekte rolü ve ilgili kayıt sahipliğini denetler. Eğitmenler kendi sınavlarını ve raporlarını yönetir. Öğrenciler yayımlanmış sınavlara katılır ve kendi oturumlarıyla sonuçlarını görür. Öğrencilere soru metni, konu, zorluk ve şıklar gönderilir. Cevap anahtarı eğitmen sorgularında kullanılır.
 
-PostgreSQL modunda EF Core, oturum başına soru ve istek kimliği tekilliğini ve aynı öğrenci ile sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve olaylar ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. API örnekleri ortak veritabanındaki işlemleri bir PostgreSQL danışma kilidiyle sıraya alır. Yük testi sonuçlarına göre kilidin kapsamı ve sorgular daraltılabilir.
+EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. API örnekleri veritabanı işlemlerini PostgreSQL danışma kilidiyle sıraya alır. Bu modelin eşzamanlı yük sınırı k6 ölçümleriyle belirlenebilir.
 
 ## Sınav kuralları
 
@@ -150,7 +129,8 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | --- | --- | --- |
 | `GET /health` | Herkes | API durumunu kontrol et |
 | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Giriş ve oturum | Oturum aç, kapat veya kullanıcıyı doğrula |
-| `GET /users` | Yönetici | Demo kullanıcıları listele |
+| `POST /auth/password` | Oturum | Parolayı değiştir ve hesabın aktif oturumlarını kapat |
+| `GET /users` · `POST /users` | Yönetici | Kullanıcıları listele veya yeni hesap oluştur |
 | `GET /questions` · `POST /questions` | Eğitmen | Soru havuzunu gör ve soru ekle |
 | `GET /exams` | Yönetici, eğitmen ve öğrenci | Role göre sınavları listele |
 | `POST /exams` · `PATCH /exams/{id}/publication` | Eğitmen | Sınav oluştur veya yayın durumunu değiştir |
@@ -163,32 +143,31 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 
 ## Doğrulama
 
-```bash
+~~~bash
 dotnet build backend/Exam.Api
+npm --prefix frontend ci
 npm --prefix frontend run build
-node scripts/smoke.mjs
-```
+dotnet list backend/Exam.Api package --vulnerable --include-transitive
+npm --prefix frontend audit
+~~~
 
-Entegrasyon betiğini ayrı bir demo veri dosyası veya test veritabanıyla çalışan API’ye karşı çalıştırın. Betik soru, sınav ve oturum kayıtları oluşturur. Kontroller öğrenci ve eğitmen yetkilerini, adaptif soru geçişlerini, yinelenen cevapları, olay puanını ve sonuç akışını kapsar. Kendi API veya web adresinize karşı çalıştırmak için URL’yi ilk argüman olarak ekleyin. Süre dolumu kontrolünü de çalıştırmak için `SMOKE_DEADLINE=1` kullanın. Bu seçenek yaklaşık bir dakika ekler.
+Entegrasyon betiğini yalıtılmış bir test veritabanına karşı çalıştırın. Betik geçici parolalar üretir ve gerçek HTTP uç noktalarından hesap, soru ve sınav kayıtları oluşturur. İlk test yöneticisini aynı bootstrap ayarlarıyla kurduktan sonra aşağıdaki komutları kullanın.
 
-Örneğin aşağıdaki ilk komutu bir terminalde, ikinci komutu başka bir terminalde çalıştırın.
+~~~bash
+export SMOKE_ADMIN_EMAIL='test-yonetici@kurumunuz.example'
+read -rsp 'Test yöneticisi parolası: ' SMOKE_ADMIN_PASSWORD
+printf '\n'
+export SMOKE_ADMIN_PASSWORD
+SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
+~~~
 
-```bash
-ASPNETCORE_URLS=http://127.0.0.1:5077 ExamStore__Path=/tmp/online-sinav-smoke/state.json dotnet run --project backend/Exam.Api
-SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
-```
-
-İki API örneği aynı test veritabanını kullanırken süreçler arası yarışları da çalıştırabilirsiniz. İki ayrı terminalde aynı `ConnectionStrings__ExamDatabase` değeriyle API’yi sırasıyla `5077` ve `5078` portlarında başlatın. Test, her örnekte ayrı oturum çerezi alır ve eşzamanlı sınav başlatma, cevap ve olay gönderme isteklerinin tek kayıt oluşturduğunu doğrular. Yük dengeleyicinin arkasındaki API örneklerinde aynı çerezi kullanmak için paylaşılan ASP.NET Core Data Protection anahtar deposu gerekir.
-
-```bash
-SMOKE_PEER_URL=http://127.0.0.1:5078 node scripts/smoke.mjs http://127.0.0.1:5077
-```
+`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz.
 
 ## Geliştirme önerileri
 
 | Öncelik | Öneri | Doğrulama |
 | --- | --- | --- |
-| P0 | ASP.NET Core Identity ile kullanıcı yönetimi, parola sıfırlama, giriş hız sınırı ve denetim geçmişi ekle. Ders katılımcısı, açılış zamanı ve kapanış zamanı tanımla. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
+| P0 | Hesap kapatma, parola kurtarma ve yönetici işlemleri için denetim geçmişi ekle. Ders katılımcısı, açılış zamanı ve kapanış zamanı tanımla. | Rol ve sahiplik matrisi için olumlu ve olumsuz erişim testleri çalıştır. |
 | P1 | Sabit ve adaptif seçim için aynı cevap örüntülerini kullanan tekrarlanabilir simülasyon hazırla. Zorluk dizisini, konu kapsamasını ve soru tekrarını ölç. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
 | P1 | Sabit sınavda yeterli veriyle düzeltilmiş madde-toplam korelasyonunu ve örneklem büyüklüğünü göster. CSV/PDF dışa aktarımı ekle. | Küçük ve değişkenliği sıfır olan örneklemlerde hesaplamayı gizle. |

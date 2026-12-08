@@ -5,7 +5,7 @@ namespace Exam.Api;
 internal sealed class PostgresExamStore : IExamStore
 {
     // Use one application-specific lock in the current database. Reads can also reconcile deadlines.
-    private const string TransactionLock = "SELECT pg_advisory_xact_lock(726201544, 1)";
+    internal const string TransactionLock = "SELECT pg_advisory_xact_lock(726201544, 1)";
     private const string StartupLock = "SELECT pg_advisory_lock(726201544, 1)";
     private const string StartupUnlock = "SELECT pg_advisory_unlock(726201544, 1)";
 
@@ -13,7 +13,7 @@ internal sealed class PostgresExamStore : IExamStore
     private readonly TimeProvider clock;
 
     public PostgresExamStore(IDbContextFactory<ExamDbContext> factory, TimeProvider clock,
-        IConfiguration configuration, IHostEnvironment environment)
+        IConfiguration configuration)
     {
         this.factory = factory;
         this.clock = clock;
@@ -25,16 +25,23 @@ internal sealed class PostgresExamStore : IExamStore
         {
             db.Database.Migrate();
             using var transaction = db.Database.BeginTransaction();
-            if (!db.Users.Any())
+            if (db.Users.Any(user => user.Id.StartsWith("demo-")))
             {
-                var initial = configuration.GetValue<bool>("ExamStore:ImportJson")
-                    ? ExamStateFile.Read(ExamStateFile.ResolvePath(configuration, environment))
-                    : DemoData.Create();
-                if (initial.Users.Count == 0)
+                throw new InvalidOperationException("Önceki demo veritabanı algılandı. Yeni sürüm için ayrı bir PostgreSQL veritabanı kullanın.");
+            }
+            if (!db.Users.Any(user => user.Role == ExamRoles.Admin))
+            {
+                var administrator = AccountRules.Create(
+                    configuration["ExamBootstrap:Email"],
+                    configuration["ExamBootstrap:Name"],
+                    ExamRoles.Admin,
+                    configuration["ExamBootstrap:Password"]);
+                if (db.Users.Any(user => user.Email.ToLower() == administrator.Email))
                 {
-                    throw new InvalidDataException("İçe aktarılan demo verisinde kullanıcı bulunamadı.");
+                    throw new InvalidOperationException("İlk yönetici için kullanılmamış bir e-posta adresi girin.");
                 }
-                Persist(db, initial, new Dictionary<string, SessionRecord>());
+                db.Users.Add(administrator);
+                db.SaveChanges();
             }
             transaction.Commit();
         }

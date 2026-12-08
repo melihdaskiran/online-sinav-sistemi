@@ -190,21 +190,67 @@ function showNumber(value: number | null) {
 
 function Users() {
   const users = useRequest<User[]>("/users");
+  const [formState, setFormState] = useState<FormState>({});
+
+  async function createUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const passwordInput = form.elements.namedItem("password") as HTMLInputElement;
+    setFormState({ pending: true });
+    try {
+      await api<User>("/users", {
+        method: "POST",
+        body: JSON.stringify({
+          email: fields.get("email"),
+          name: fields.get("name"),
+          role: fields.get("role"),
+          password: fields.get("password"),
+        }),
+      });
+      form.reset();
+      users.reload();
+      setFormState({ success: "Kullanıcı oluşturuldu." });
+    } catch (error) {
+      setFormState({ error: errorMessage(error) });
+    } finally {
+      passwordInput.value = "";
+    }
+  }
 
   return (
-    <Panel title="Kullanıcılar" description="Demo hesapları ve sistemdeki rolleri.">
-      {users.data ? (
-        <Table headings={["Ad", "E-posta", "Rol"]}>
-          {users.data.map((user) => (
-            <tr key={user.id}>
-              <th scope="row">{user.name}</th>
-              <td>{user.email}</td>
-              <td><span className="status-pill">{roleLabels[user.role]}</span></td>
-            </tr>
-          ))}
-        </Table>
-      ) : <RequestFeedback {...users} />}
-    </Panel>
+    <div className="section-grid">
+      <Panel title="Kullanıcı oluştur">
+        <form className="form-grid" onSubmit={createUser}>
+          <label className="field"><span>Ad soyad</span><input name="name" required minLength={2} maxLength={120} /></label>
+          <label className="field"><span>E-posta</span><input name="email" type="email" required maxLength={254} autoComplete="off" /></label>
+          <label className="field">
+            <span>Rol</span>
+            <select name="role" defaultValue="student">
+              <option value="student">Öğrenci</option>
+              <option value="instructor">Eğitmen</option>
+              <option value="admin">Yönetici</option>
+            </select>
+          </label>
+          <label className="field"><span>İlk parola</span><input name="password" type="password" autoComplete="new-password" required minLength={14} maxLength={256} /></label>
+          <MutationFeedback state={formState} />
+          <button className="button button-primary" type="submit" disabled={formState.pending}>Kullanıcıyı oluştur</button>
+        </form>
+      </Panel>
+      <Panel title="Kullanıcılar">
+        {users.data ? (
+          <Table headings={["Ad", "E-posta", "Rol"]}>
+            {users.data.map((user) => (
+              <tr key={user.id}>
+                <th scope="row">{user.name}</th>
+                <td>{user.email}</td>
+                <td><span className="status-pill">{roleLabels[user.role]}</span></td>
+              </tr>
+            ))}
+          </Table>
+        ) : <RequestFeedback {...users} />}
+      </Panel>
+    </div>
   );
 }
 

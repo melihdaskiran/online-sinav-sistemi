@@ -155,3 +155,7 @@ internal sealed record PublicationRequest(bool? Published);
 internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
 internal sealed record RecordEventRequest(string? EventId, string? Type);
 internal sealed record ReviewRequest(string? Status);
+
+internal sealed record CreateUserRequest(string? Email, string? Name, string? Role, string? Password);
+internal sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
+internal sealed record LoginSession(string Id, string UserId, DateTimeOffset ExpiresAt);

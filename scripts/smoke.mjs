@@ -5,7 +5,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 const baseUrl = new URL(process.argv[2] ?? process.env.SMOKE_BASE_URL ?? 'http://127.0.0.1:5000');
 const peerUrl = process.env.SMOKE_PEER_URL ? new URL(process.env.SMOKE_PEER_URL) : null;
 const fixture = randomUUID().slice(0, 8);
-const password = 'SinavDemo123!';
+const password = randomUUID() + randomUUID();
+const adminPassword = process.env.SMOKE_ADMIN_PASSWORD;
+const adminEmail = process.env.SMOKE_ADMIN_EMAIL?.trim().toLowerCase();
+assert.ok(adminEmail && adminPassword, 'Yalıtılmış test veritabanı için SMOKE_ADMIN_EMAIL ve SMOKE_ADMIN_PASSWORD gerekiyor.');
+const studentEmail = `student-${fixture}@exam-test.invalid`;
+const instructorEmail = `instructor-${fixture}@exam-test.invalid`;
+const otherStudentEmail = `other-student-${fixture}@exam-test.invalid`;
+const otherInstructorEmail = `other-instructor-${fixture}@exam-test.invalid`;
 
 if (peerUrl) {
   assert.notEqual(peerUrl.origin, baseUrl.origin, 'SMOKE_PEER_URL ikinci API sürecine işaret etmeli.');
@@ -14,13 +21,12 @@ if (peerUrl) {
 function client(origin = baseUrl) {
   let cookie;
 
-  return async (method, path, { body, headers, status = 200 } = {}) => {
+  const request = async (method, path, { body, headers, status = 200 } = {}) => {
     const url = new URL(path, origin);
     const response = await fetch(url, {
       method,
       headers: {
         Accept: 'application/json',
-        Origin: origin.origin,
         ...(cookie && { Cookie: cookie }),
         ...(!['GET', 'HEAD', 'OPTIONS'].includes(method) && { 'X-Exam-Request': '1' }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
@@ -42,6 +48,8 @@ function client(origin = baseUrl) {
       ? JSON.parse(content)
       : content;
   };
+  request.cookie = () => cookie;
+  return request;
 }
 
 async function step(label, action) {
@@ -50,8 +58,8 @@ async function step(label, action) {
   return result;
 }
 
-async function login(actor, email, role) {
-  const user = await actor('POST', '/api/auth/login', { body: { email, password } });
+async function login(actor, email, role, credential = password) {
+  const user = await actor('POST', '/api/auth/login', { body: { email, password: credential } });
   assert.equal(user.email, email);
   assert.equal(user.role, role);
   assert.deepEqual(await actor('GET', '/api/auth/me'), user);
@@ -63,29 +71,50 @@ const admin = client();
 const instructor = client();
 const student = client();
 const peerStudent = peerUrl ? client(peerUrl) : null;
+const otherStudent = client();
+const otherInstructor = client();
 
-await step('Sağlık, oturum ve rol denetimleri', async () => {
-  const health = await anonymous('GET', '/api/health');
-  assert.equal(health.status, 'ok');
+await step('Sağlık, giriş koruması ve yetkili hesap kurulumu', async () => {
+  assert.equal((await anonymous('GET', '/api/health')).status, 'ok');
   await anonymous('GET', '/api/auth/me', { status: 401 });
+  const credentials = { email: adminEmail, password: adminPassword };
+  await anonymous('POST', '/api/auth/login', { headers: { 'X-Exam-Request': '' }, body: credentials, status: 403 });
   await anonymous('POST', '/api/auth/login', {
-    headers: { 'X-Exam-Request': '' },
-    body: { email: 'admin@sinav.local', password },
-    status: 403,
+    headers: { Origin: 'https://other-origin.invalid' }, body: credentials, status: 403,
   });
   await anonymous('POST', '/api/auth/login', {
-    body: { email: 'admin@sinav.local', password: 'yanlış parola' },
-    status: 401,
+    body: { email: adminEmail, password: 'yanlış parola' }, status: 401,
   });
-  const users = await Promise.all([
-    login(admin, 'admin@sinav.local', 'admin'),
-    login(instructor, 'egitmen@sinav.local', 'instructor'),
-    login(student, 'ogrenci@sinav.local', 'student'),
-  ]);
+  const administrator = await login(admin, adminEmail, 'admin', adminPassword);
+  if (process.env.SMOKE_FRESH_DB === '1') {
+    assert.deepEqual(await admin('GET', '/api/users'), [administrator]);
+    assert.deepEqual(await admin('GET', '/api/exams'), []);
+  }
+  const expected = await Promise.all([
+    [studentEmail, 'student'], [instructorEmail, 'instructor'],
+    [otherStudentEmail, 'student'], [otherInstructorEmail, 'instructor'],
+  ].map(async ([email, role]) => {
+    const created = await admin('POST', '/api/users', {
+      body: { email, role, name: `Test ${role}`, password }, status: 201,
+    });
+    assert.deepEqual(Object.keys(created).sort(), ['email', 'id', 'name', 'role']);
+    return created;
+  }));
   const listed = await admin('GET', '/api/users');
-  for (const user of users) assert.ok(listed.some(({ id }) => id === user.id));
+  assert.ok(listed.some(({ id }) => id === administrator.id));
+  for (const user of expected) assert.ok(listed.some(({ id }) => id === user.id));
+  const userRequest = { email: studentEmail, name: 'Test öğrenci', password, role: 'student' };
+  await admin('POST', '/api/users', { body: { ...userRequest, email: studentEmail.toUpperCase() }, status: 409 });
+  await admin('POST', '/api/users', { body: { ...userRequest, role: 'owner' }, status: 400 });
+  await admin('POST', '/api/users', { body: { ...userRequest, password: 'short' }, status: 400 });
+  await Promise.all([
+    login(student, studentEmail, 'student'), login(instructor, instructorEmail, 'instructor'),
+    login(otherStudent, otherStudentEmail, 'student'), login(otherInstructor, otherInstructorEmail, 'instructor'),
+  ]);
+  await student('POST', '/api/users', { body: userRequest, status: 403 });
   await student('GET', '/api/users', { status: 403 });
   await student('GET', '/api/questions', { status: 403 });
+  assert.deepEqual(await instructor('GET', '/api/questions'), []);
 });
 
 if (peerStudent) {
@@ -93,7 +122,7 @@ if (peerStudent) {
     assert.equal((await peerStudent('GET', '/api/health')).status, 'ok');
     await peerStudent('GET', '/api/auth/me', { status: 401 });
     const primaryUser = await student('GET', '/api/auth/me');
-    const peerUser = await login(peerStudent, 'ogrenci@sinav.local', 'student');
+    const peerUser = await login(peerStudent, studentEmail, 'student');
     assert.deepEqual(peerUser, primaryUser);
   });
 }
@@ -184,6 +213,8 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
   assert.equal((await startExam(adaptive)).id, session.id);
   await instructor('GET', `/api/sessions/${session.id}`, { status: 403 });
   await student('GET', `/api/exams/${adaptive.id}/report`, { status: 403 });
+  await otherStudent('GET', `/api/sessions/${session.id}`, { status: 404 });
+  await otherInstructor('GET', `/api/exams/${adaptive.id}/report`, { status: 404 });
 
   const first = getQuestion(session);
   assert.equal(first.difficulty, 'medium');
@@ -331,11 +362,32 @@ if (process.env.SMOKE_DEADLINE === '1') {
   });
 }
 
-await step('Çıkış oturumu kapatıyor', async () => {
+await step('Çıkışın ardından eski çerez kullanılamıyor', async () => {
+  const oldCookie = student.cookie();
   await student('POST', '/api/auth/logout', { status: 204 });
   await student('GET', '/api/auth/me', { status: 401 });
+  await anonymous('GET', '/api/auth/me', { headers: { Cookie: oldCookie }, status: 401 });
   if (peerStudent) {
+    await client(peerUrl)('GET', '/api/auth/me', { headers: { Cookie: oldCookie }, status: 401 });
     await peerStudent('POST', '/api/auth/logout', { status: 204 });
     await peerStudent('GET', '/api/auth/me', { status: 401 });
   }
+});
+
+await step('Parola değişikliği eski API oturumlarını kapatıyor', async () => {
+  const secondSession = client(peerUrl ?? baseUrl);
+  await login(secondSession, otherStudentEmail, 'student');
+  const newPassword = randomUUID() + randomUUID();
+  await otherStudent('POST', '/api/auth/password', { body: { currentPassword: password, newPassword }, status: 204 });
+  await secondSession('GET', '/api/auth/me', { status: 401 });
+  await otherStudent('POST', '/api/auth/login', { body: { email: otherStudentEmail, password }, status: 401 });
+  await login(otherStudent, otherStudentEmail, 'student', newPassword);
+});
+
+await step('Tekrarlanan hatalı girişler sınırlandırılıyor', async () => {
+  const email = `unused-${fixture}@exam-test.invalid`;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 401 });
+  }
+  await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 429 });
 });

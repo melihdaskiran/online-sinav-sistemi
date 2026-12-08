@@ -1,34 +1,22 @@
-using Microsoft.AspNetCore.Identity;
-
 namespace Exam.Api;
 
 internal sealed class ExamService(IExamStore store)
 {
-    private readonly PasswordHasher<ExamUser> passwordHasher = new();
+    public UserView[] ListUsers() => store.Read(state => state.Users.Select(Accounts.View).ToArray());
 
-    public UserView? Login(LoginRequest request)
+    public UserView CreateUser(CreateUserRequest request)
     {
-        var email = request.Email?.Trim();
-        var password = request.Password;
-        if (string.IsNullOrEmpty(email) || email.Length > 254 || string.IsNullOrEmpty(password) || password.Length > 256)
+        var user = AccountRules.Create(request.Email, request.Name, request.Role, request.Password);
+        return store.Write((state, _) =>
         {
-            return null;
-        }
-
-        var user = store.Read(state =>
-            state.Users.Find(user => user.Email.Equals(email, StringComparison.OrdinalIgnoreCase)));
-        if (user is null ||
-            passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password) == PasswordVerificationResult.Failed)
-        {
-            return null;
-        }
-        return ToUserView(user);
+            if (state.Users.Any(existing => string.Equals(existing.Email, user.Email, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw Conflict("Bu e-posta adresi zaten kayıtlı.");
+            }
+            state.Users.Add(user);
+            return Accounts.View(user);
+        });
     }
-
-    public UserView CurrentUser(string userId) => store.Read(state =>
-        ToUserView(state.Users.Find(user => user.Id == userId) ?? throw new ApiError(401, "Oturum bulunamadı.")));
-
-    public UserView[] ListUsers() => store.Read(state => state.Users.Select(ToUserView).ToArray());
 
     public QuestionView[] ListQuestions(string instructorId) => store.Read(state => state.Questions
         .Where(question => question.InstructorId == instructorId)
@@ -345,8 +333,6 @@ internal sealed class ExamService(IExamStore store)
 
     private static ExamDefinition SessionExam(ExamState state, ExamSession session) =>
         state.Exams.Single(exam => exam.Id == session.ExamId);
-
-    private static UserView ToUserView(ExamUser user) => new(user.Id, user.Email, user.Name, user.Role);
 
     private static QuestionView ToQuestionView(Question question) => new(
         question.Id, question.Prompt, question.Topic, question.Difficulty, question.Options, question.CorrectIndex);

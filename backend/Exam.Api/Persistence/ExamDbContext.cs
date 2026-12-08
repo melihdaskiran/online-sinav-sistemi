@@ -7,6 +7,8 @@ namespace Exam.Api;
 
 internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : DbContext(options)
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private static readonly ValueComparer<TopicQuota[]> TopicQuotasComparer = new(
         (first, second) => first == second || first != null && second != null && first.SequenceEqual(second),
         quotas => quotas.Aggregate(0, (hash, quota) => HashCode.Combine(hash, quota)),
@@ -18,6 +20,7 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         questions => SnapshotQuestionPool(questions));
 
     public DbSet<ExamUser> Users => Set<ExamUser>();
+    public DbSet<LoginSession> LoginSessions => Set<LoginSession>();
     public DbSet<Question> Questions => Set<Question>();
     public DbSet<ExamDefinition> Exams => Set<ExamDefinition>();
     public DbSet<SessionRecord> Sessions => Set<SessionRecord>();
@@ -28,6 +31,13 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         {
             user.ToTable("users");
             user.HasIndex(item => item.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<LoginSession>(session =>
+        {
+            session.ToTable("login_sessions");
+            session.HasIndex(item => item.ExpiresAt);
+            session.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.UserId);
         });
 
         modelBuilder.Entity<Question>(question =>
@@ -45,14 +55,14 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
                 .OnDelete(DeleteBehavior.Restrict);
             exam.Property(item => item.TopicQuotas)
                 .HasConversion(
-                    quotas => JsonSerializer.Serialize(quotas, ExamStateFile.JsonOptions),
-                    json => JsonSerializer.Deserialize<TopicQuota[]>(json, ExamStateFile.JsonOptions)!,
+                    quotas => JsonSerializer.Serialize(quotas, JsonOptions),
+                    json => JsonSerializer.Deserialize<TopicQuota[]>(json, JsonOptions)!,
                     TopicQuotasComparer)
                 .HasColumnType("jsonb");
             exam.Property(item => item.QuestionPool)
                 .HasConversion(
-                    questions => JsonSerializer.Serialize(questions, ExamStateFile.JsonOptions),
-                    json => JsonSerializer.Deserialize<Question[]>(json, ExamStateFile.JsonOptions)!,
+                    questions => JsonSerializer.Serialize(questions, JsonOptions),
+                    json => JsonSerializer.Deserialize<Question[]>(json, JsonOptions)!,
                     QuestionPoolComparer)
                 .HasColumnType("jsonb");
         });

@@ -1,9 +1,12 @@
+using System.Net;
 using System.Security.Claims;
+using System.Threading.RateLimiting;
 using Exam.Api;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -18,27 +21,74 @@ builder.Services.AddSingleton(TimeProvider.System);
 var connection = builder.Configuration.GetConnectionString("ExamDatabase");
 if (string.IsNullOrWhiteSpace(connection))
 {
-    builder.Services.AddSingleton<IExamStore, JsonExamStore>();
+    throw new InvalidOperationException("ConnectionStrings:ExamDatabase PostgreSQL bağlantısı gereklidir.");
 }
-else
+var allowLocalHttp = builder.Configuration.GetValue<bool>("ExamSecurity:AllowInsecureHttp");
+var originSetting = builder.Configuration["ExamSecurity:PublicOrigin"];
+if (!Uri.TryCreate(originSetting, UriKind.Absolute, out var publicUrl)
+    || publicUrl.AbsolutePath != "/" || publicUrl.Query.Length != 0 || publicUrl.Fragment.Length != 0
+    || publicUrl.UserInfo.Length != 0
+    || (publicUrl.Scheme != "https" && !(allowLocalHttp && publicUrl.IsLoopback && publicUrl.Scheme == "http")))
 {
-    builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(connection));
-    builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
+    throw new InvalidOperationException("ExamSecurity:PublicOrigin, uygulamanın HTTPS adresi olmalıdır. Yerel geliştirmede loopback HTTP kullanılabilir.");
 }
+var publicOrigin = publicUrl.GetLeftPart(UriPartial.Authority);
+var localHttp = publicUrl.Scheme == "http";
+var keyPath = builder.Configuration["ExamSecurity:DataProtectionKeyPath"];
+if (string.IsNullOrWhiteSpace(keyPath))
+{
+    throw new InvalidOperationException("ExamSecurity:DataProtectionKeyPath özel bir anahtar dizini olmalıdır.");
+}
+builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(connection));
+builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
-builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+builder.Services.AddSingleton<Accounts>();
+var directoryPath = Path.GetFullPath(keyPath);
+const UnixFileMode privateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+var keyDirectory = OperatingSystem.IsWindows()
+    ? Directory.CreateDirectory(directoryPath)
+    : Directory.CreateDirectory(directoryPath, privateDirectory);
+if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(keyDirectory.FullName) & ~privateDirectory) != 0)
+{
+    throw new InvalidOperationException("Data Protection anahtar dizinine yalnızca uygulama kullanıcısı erişebilmelidir.");
+}
+builder.Services.AddDataProtection()
+    .SetApplicationName("OnlineSinavSistemi")
+    .PersistKeysToFileSystem(keyDirectory);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) => new ValueTask(Error(context.HttpContext, 429, "Çok fazla giriş denemesi. Biraz bekleyip tekrar deneyin."));
+    options.AddPolicy("credentials", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
 });
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
 {
-    options.Cookie.Name = "online-exam-session";
+    options.Cookie.Name = localHttp ? "online-exam-local" : "__Host-online-exam";
+    options.Cookie.Path = "/";
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Strict;
-    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.SecurePolicy = localHttp ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     options.ExpireTimeSpan = TimeSpan.FromHours(8);
     options.SlidingExpiration = false;
+    options.Events.OnValidatePrincipal = async context =>
+    {
+        var principal = context.Principal;
+        var id = principal?.FindFirstValue("login_session");
+        var userId = principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (id is null || userId is null || await context.HttpContext.RequestServices.GetRequiredService<Accounts>()
+            .ValidateAsync(id, userId, context.HttpContext.RequestAborted) is not { } current)
+        {
+            context.RejectPrincipal();
+            return;
+        }
+        context.ReplacePrincipal(Principal(current, id));
+    };
     options.Events.OnRedirectToLogin = context => Error(context.HttpContext, 401, "Giriş yapın.");
     options.Events.OnRedirectToAccessDenied = context => Error(context.HttpContext, 403, "Bu işlem için yetkiniz yok.");
 });
@@ -48,12 +98,11 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(ExamRoles.Student, policy => policy.RequireRole(ExamRoles.Student));
 
 var app = builder.Build();
-if (!string.IsNullOrWhiteSpace(connection))
-{
-    // Complete PostgreSQL schema migration and initial seeding before serving requests.
-    _ = app.Services.GetRequiredService<IExamStore>();
-}
+_ = app.Services.GetRequiredService<IExamStore>();
 app.UseForwardedHeaders();
+app.UseExceptionHandler(error => error.Run(context => Error(context, 500, "Sunucu işlemi tamamlayamadı.")));
+app.UseRouting();
+app.UseRateLimiter();
 app.UseStatusCodePages(async context =>
 {
     var status = context.HttpContext.Response.StatusCode;
@@ -71,11 +120,19 @@ app.UseStatusCodePages(async context =>
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
+    if (localHttp && context.Connection.RemoteIpAddress is { } remote && !IPAddress.IsLoopback(remote))
+    {
+        await Error(context, 403, "Yerel HTTP yalnızca bu bilgisayardan kullanılabilir.");
+        return;
+    }
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    var origin = context.Request.Headers.Origin;
     if (context.Request.Path.StartsWithSegments("/api") &&
         context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE" &&
-        context.Request.Headers["X-Exam-Request"].ToString() != "1")
+        (context.Request.Headers["X-Exam-Request"].ToString() != "1"
+            || origin.Count > 0 && !string.Equals(origin.ToString(), publicOrigin, StringComparison.OrdinalIgnoreCase)))
     {
-        await Error(context, 403, "Uygulama istek başlığı eksik.");
+        await Error(context, 403, "İstek kaynağı doğrulanamadı.");
         return;
     }
 
@@ -92,33 +149,43 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 var api = app.MapGroup("/api");
-api.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
-api.MapPost("/auth/login", async (LoginRequest request, HttpContext context, ExamService service) =>
+api.MapGet("/health", async (Accounts accounts, CancellationToken cancellation) =>
+    await accounts.CanConnectAsync(cancellation) ? Results.Ok(new { status = "ok" })
+        : Results.Json(new { status = "unavailable" }, statusCode: 503)).AllowAnonymous();
+api.MapPost("/auth/login", async (LoginRequest request, HttpContext context, Accounts accounts) =>
 {
-    if (service.Login(request) is not { } user)
+    if (await accounts.LoginAsync(request, context.RequestAborted) is not { } result)
     {
         return Results.Json(new { message = "E-posta veya parola hatalı." }, statusCode: 401);
     }
 
-    var claims = new Claim[]
+    if (context.User.FindFirstValue("login_session") is { } previous)
     {
-        new(ClaimTypes.NameIdentifier, user.Id),
-        new(ClaimTypes.Name, user.Name),
-        new(ClaimTypes.Role, user.Role)
-    };
-    var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-    await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
-    return Results.Ok(user);
-}).AllowAnonymous();
-api.MapGet("/auth/me", (ClaimsPrincipal user, ExamService service) =>
-    service.CurrentUser(UserId(user))).RequireAuthorization();
-api.MapPost("/auth/logout", async (HttpContext context) =>
+        await accounts.RevokeAsync(previous, UserId(context.User), context.RequestAborted);
+    }
+    await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
+        Principal(result.User, result.Session.Id), new AuthenticationProperties { ExpiresUtc = result.Session.ExpiresAt });
+    return Results.Ok(result.User);
+}).AllowAnonymous().RequireRateLimiting("credentials");
+api.MapGet("/auth/me", (ClaimsPrincipal user) => new UserView(
+    UserId(user), user.FindFirstValue(ClaimTypes.Email)!, user.FindFirstValue(ClaimTypes.Name)!,
+    user.FindFirstValue(ClaimTypes.Role)!)).RequireAuthorization();
+api.MapPost("/auth/logout", async (HttpContext context, Accounts accounts) =>
 {
+    await accounts.RevokeAsync(context.User.FindFirstValue("login_session")!, UserId(context.User), context.RequestAborted);
     await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.NoContent();
 }).RequireAuthorization();
+api.MapPost("/auth/password", async (ChangePasswordRequest request, HttpContext context, Accounts accounts) =>
+{
+    await accounts.ChangePasswordAsync(UserId(context.User), request, context.RequestAborted);
+    await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.NoContent();
+}).RequireAuthorization().RequireRateLimiting("credentials");
 
 api.MapGet("/users", (ExamService service) => service.ListUsers()).RequireAuthorization(ExamRoles.Admin);
+api.MapPost("/users", (CreateUserRequest request, ExamService service) =>
+    Results.Json(service.CreateUser(request), statusCode: 201)).RequireAuthorization(ExamRoles.Admin);
 
 var questions = api.MapGroup("/questions").RequireAuthorization(ExamRoles.Instructor);
 questions.MapGet("", (ClaimsPrincipal user, ExamService service) => service.ListQuestions(UserId(user)));
@@ -158,6 +225,15 @@ api.MapGet("/results", (ClaimsPrincipal user, ExamService service) =>
     service.ListResults(UserId(user))).RequireAuthorization(ExamRoles.Student);
 
 app.Run();
+
+static ClaimsPrincipal Principal(UserView user, string sessionId) => new(new ClaimsIdentity(
+[
+    new(ClaimTypes.NameIdentifier, user.Id),
+    new(ClaimTypes.Name, user.Name),
+    new(ClaimTypes.Email, user.Email),
+    new(ClaimTypes.Role, user.Role),
+    new("login_session", sessionId)
+], CookieAuthenticationDefaults.AuthenticationScheme));
 
 static string UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
 

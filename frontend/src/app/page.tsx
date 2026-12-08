@@ -14,10 +14,10 @@ import { Staff } from "./staff";
 type Role = "student" | "instructor" | "admin";
 type User = { id: string; name: string; email: string; role: Role };
 
-const roleDetails: Record<Role, { label: string; email: string; icon: LucideIcon }> = {
-  student: { label: "Öğrenci", email: "ogrenci@sinav.local", icon: GraduationCap },
-  instructor: { label: "Eğitmen", email: "egitmen@sinav.local", icon: BookOpen },
-  admin: { label: "Yönetici", email: "admin@sinav.local", icon: Shield },
+const roleLabels: Record<Role, string> = {
+  student: "Öğrenci",
+  instructor: "Eğitmen",
+  admin: "Yönetici",
 };
 
 const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]> = {
@@ -46,7 +46,6 @@ function Brand({ dark = false }: { dark?: boolean }) {
 function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (user: User) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [selectedRole, setSelectedRole] = useState<Role | null>(null);
   const [error, setError] = useState(initialIssue);
   const [busy, setBusy] = useState(false);
 
@@ -61,6 +60,7 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
     } catch (issue) {
       setError(errorMessage(issue));
     } finally {
+      setPassword("");
       setBusy(false);
     }
   }
@@ -68,15 +68,6 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void signIn(email.trim(), password);
-  }
-
-  function selectDemo(role: Role) {
-    const demoEmail = roleDetails[role].email;
-    const demoPassword = "SinavDemo123!";
-    setSelectedRole(role);
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    void signIn(demoEmail, demoPassword);
   }
 
   return (
@@ -95,34 +86,62 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
       <section className="login-main" aria-labelledby="login-title">
         <div className="login-card">
           <h2 id="login-title">Oturum aç</h2>
-          <p className="muted">Hesap bilgilerini gir veya bir demo rolü seç.</p>
+          <p className="muted">Kurum yöneticinizin oluşturduğu hesabınızla giriş yapın.</p>
           <form className="login-form" onSubmit={handleSubmit}>
             <label className="field">
               <span>E-posta adresi</span>
-              <input type="email" autoComplete="username" placeholder="ornek@sinav.local" value={email} onChange={(event) => { setEmail(event.target.value); setSelectedRole(null); }} required />
+              <input type="email" autoComplete="username" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} required />
             </label>
             <label className="field">
               <span>Parola</span>
-              <input type="password" autoComplete="current-password" placeholder="Parolanı gir" value={password} onChange={(event) => { setPassword(event.target.value); setSelectedRole(null); }} required />
+              <input type="password" autoComplete="current-password" maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} required />
             </label>
             {error && <p className="inline-alert" role="alert">{error}</p>}
             <button className="button button-primary login-submit" disabled={busy}>
               {busy ? "Oturum açılıyor…" : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
             </button>
           </form>
-          <div className="demo-login">
-            <p>Demo hesapları</p>
-            <div className="demo-roles">
-              {(Object.entries(roleDetails) as [Role, (typeof roleDetails)[Role]][]).map(([role, detail]) => (
-                <button key={role} type="button" className={`demo-role${selectedRole === role ? " demo-role-selected" : ""}`} disabled={busy} onClick={() => selectDemo(role)}>
-                  <detail.icon size={20} aria-hidden="true" />{detail.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
     </main>
+  );
+}
+
+function PasswordChange({ onSuccess }: { onSuccess: () => void }) {
+  const [issue, setIssue] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function change(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setBusy(true);
+    setIssue("");
+    try {
+      await api<void>("/auth/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword: fields.get("current"), newPassword: fields.get("next") }),
+      });
+      onSuccess();
+    } catch (error) {
+      setIssue(errorMessage(error));
+    } finally {
+      form.reset();
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="content-panel" aria-labelledby="change-password">
+      <header className="panel-title"><h2 id="change-password">Parolayı değiştir</h2></header>
+      <form className="form-grid" onSubmit={change}>
+        <label className="field"><span>Mevcut parola</span><input name="current" type="password" autoComplete="current-password" required maxLength={256} /></label>
+        <label className="field"><span>Yeni parola</span><input name="next" type="password" autoComplete="new-password" required minLength={14} maxLength={256} /></label>
+        <p className="muted">Yeni parola en az 14 karakter içermeli. Değişiklikten sonra yeniden oturum açın.</p>
+        {issue && <p className="inline-alert" role="alert">{issue}</p>}
+        <button type="submit" className="button button-primary" disabled={busy}>{busy ? "Kaydediliyor…" : "Parolayı kaydet"}</button>
+      </form>
+    </section>
   );
 }
 
@@ -131,7 +150,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const currentPage = navigation[user.role].find((entry) => entry.id === section);
-  const roleLabel = roleDetails[user.role].label;
+  const roleLabel = roleLabels[user.role];
   const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr");
 
   async function signOut() {
@@ -147,7 +166,9 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   }
 
   let content: ReactNode;
-  if (user.role === "student") {
+  if (section === "password") {
+    content = <PasswordChange onSuccess={onLogout} />;
+  } else if (user.role === "student") {
     content = <Student userId={user.id} name={user.name} section={section} onSection={setSection} />;
   } else {
     content = <Staff role={user.role} section={section} />;
@@ -166,13 +187,14 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
           ))}
         </nav>
         <div className="sidebar-footer">
+          <button type="button" onClick={() => setSection("password")}>Parolayı değiştir</button>
           <button type="button" disabled={busy} onClick={signOut}><LogOut size={18} aria-hidden="true" />{busy ? "Çıkış yapılıyor…" : "Çıkış yap"}</button>
         </div>
       </aside>
 
       <div className="dashboard-body">
         <header className="topbar">
-          <div className="topbar-context"><span>{roleLabel} paneli</span><i>/</i><strong>{currentPage?.label}</strong></div>
+          <div className="topbar-context"><span>{roleLabel} paneli</span><i>/</i><strong>{section === "password" ? "Parolayı değiştir" : currentPage?.label}</strong></div>
           <div className="topbar-user" title={user.email}>
             <span className="topbar-avatar" aria-hidden="true">{initials || <UserRound size={18} />}</span>
             <span className="topbar-user-text"><strong>{user.name}</strong><small>{roleLabel}</small></span>

@@ -1,0 +1,211 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import {
+  ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, LayoutDashboard,
+  LogOut, Shield, Users, UserRound, type LucideIcon,
+} from "lucide-react";
+import { api, ApiError, errorMessage } from "./api";
+import { PaperIllustration } from "./paper-illustration";
+import { Student } from "./student";
+import { Staff } from "./staff";
+
+type Role = "student" | "instructor" | "admin";
+type User = { id: string; name: string; email: string; role: Role };
+
+const roleDetails: Record<Role, { label: string; email: string; icon: LucideIcon }> = {
+  student: { label: "Öğrenci", email: "ogrenci@sinav.local", icon: GraduationCap },
+  instructor: { label: "Eğitmen", email: "egitmen@sinav.local", icon: BookOpen },
+  admin: { label: "Yönetici", email: "admin@sinav.local", icon: Shield },
+};
+
+const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]> = {
+  student: [
+    { id: "overview", label: "Sınavlarım", icon: LayoutDashboard },
+    { id: "results", label: "Sonuçlarım", icon: BarChart3 },
+  ],
+  instructor: [
+    { id: "exams", label: "Sınavlar", icon: ClipboardList },
+    { id: "questions", label: "Soru bankası", icon: BookOpen },
+    { id: "reports", label: "Raporlar", icon: BarChart3 },
+    { id: "risk", label: "Oturum inceleme", icon: Shield },
+  ],
+  admin: [{ id: "users", label: "Kullanıcılar", icon: Users }],
+};
+
+function Brand({ dark = false }: { dark?: boolean }) {
+  return (
+    <div className={`brand${dark ? " brand-dark" : ""}`}>
+      <span className="brand-symbol"><GraduationCap size={21} strokeWidth={2} aria-hidden="true" /></span>
+      <span><strong>Online Sınav</strong><small>Ölçme ve değerlendirme</small></span>
+    </div>
+  );
+}
+
+function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (user: User) => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [selectedRole, setSelectedRole] = useState<Role | null>(null);
+  const [error, setError] = useState(initialIssue);
+  const [busy, setBusy] = useState(false);
+
+  async function signIn(nextEmail: string, nextPassword: string) {
+    setError("");
+    setBusy(true);
+    try {
+      onSuccess(await api<User>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: nextEmail, password: nextPassword }),
+      }));
+    } catch (issue) {
+      setError(errorMessage(issue));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void signIn(email.trim(), password);
+  }
+
+  function selectDemo(role: Role) {
+    const demoEmail = roleDetails[role].email;
+    const demoPassword = "SinavDemo123!";
+    setSelectedRole(role);
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+    void signIn(demoEmail, demoPassword);
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-story" aria-label="Online Sınav Sistemi">
+        <Brand />
+        <div className="login-story-content">
+          <p className="login-kicker"><span className="login-kicker-dot" />Dijital sınav platformu</p>
+          <h1>Online Sınav Sistemi</h1>
+          <p>Sınav hazırla, sınava katıl ve sonuçları tek yerden incele.</p>
+          <div className="login-illustration" aria-hidden="true"><PaperIllustration /></div>
+        </div>
+        <p className="login-footer">Bilgisayar Mühendisliği · Bitirme Projesi</p>
+      </section>
+
+      <section className="login-main" aria-labelledby="login-title">
+        <div className="login-card">
+          <h2 id="login-title">Oturum aç</h2>
+          <p className="muted">Hesap bilgilerini gir veya bir demo rolü seç.</p>
+          <form className="login-form" onSubmit={handleSubmit}>
+            <label className="field">
+              <span>E-posta adresi</span>
+              <input type="email" autoComplete="username" placeholder="ornek@sinav.local" value={email} onChange={(event) => { setEmail(event.target.value); setSelectedRole(null); }} required />
+            </label>
+            <label className="field">
+              <span>Parola</span>
+              <input type="password" autoComplete="current-password" placeholder="Parolanı gir" value={password} onChange={(event) => { setPassword(event.target.value); setSelectedRole(null); }} required />
+            </label>
+            {error && <p className="inline-alert" role="alert">{error}</p>}
+            <button className="button button-primary login-submit" disabled={busy}>
+              {busy ? "Oturum açılıyor…" : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
+            </button>
+          </form>
+          <div className="demo-login">
+            <p>Demo hesapları</p>
+            <div className="demo-roles">
+              {(Object.entries(roleDetails) as [Role, (typeof roleDetails)[Role]][]).map(([role, detail]) => (
+                <button key={role} type="button" className={`demo-role${selectedRole === role ? " demo-role-selected" : ""}`} disabled={busy} onClick={() => selectDemo(role)}>
+                  <detail.icon size={20} aria-hidden="true" />{detail.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [section, setSection] = useState(navigation[user.role][0].id);
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState("");
+  const currentPage = navigation[user.role].find((entry) => entry.id === section);
+  const roleLabel = roleDetails[user.role].label;
+  const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr");
+
+  async function signOut() {
+    setBusy(true);
+    setIssue("");
+    try {
+      await api<void>("/auth/logout", { method: "POST" });
+      onLogout();
+    } catch (error) {
+      setIssue(errorMessage(error));
+      setBusy(false);
+    }
+  }
+
+  let content: ReactNode;
+  if (user.role === "student") {
+    content = <Student userId={user.id} name={user.name} section={section} onSection={setSection} />;
+  } else {
+    content = <Staff role={user.role} section={section} />;
+  }
+
+  return (
+    <div className="dashboard-shell">
+      <a className="skip-link" href="#main-content">İçeriğe geç</a>
+      <aside className="sidebar">
+        <Brand />
+        <nav aria-label="Panel menüsü" className="side-nav">
+          {navigation[user.role].map(({ id, label, icon: Icon }) => (
+            <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
+              <Icon size={18} strokeWidth={1.85} aria-hidden="true" /><span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <button type="button" disabled={busy} onClick={signOut}><LogOut size={18} aria-hidden="true" />{busy ? "Çıkış yapılıyor…" : "Çıkış yap"}</button>
+        </div>
+      </aside>
+
+      <div className="dashboard-body">
+        <header className="topbar">
+          <div className="topbar-context"><span>{roleLabel} paneli</span><i>/</i><strong>{currentPage?.label}</strong></div>
+          <div className="topbar-user" title={user.email}>
+            <span className="topbar-avatar" aria-hidden="true">{initials || <UserRound size={18} />}</span>
+            <span className="topbar-user-text"><strong>{user.name}</strong><small>{roleLabel}</small></span>
+          </div>
+        </header>
+        <main className="dashboard-main" id="main-content">
+          {issue && <p className="inline-alert" role="alert">{issue}</p>}
+          {content}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [issue, setIssue] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<User>("/auth/me", { signal: controller.signal })
+      .then(setUser)
+      .catch((error) => {
+        if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 401)) {
+          setIssue(errorMessage(error));
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, []);
+
+  if (loading) return <main className="loading-screen"><Brand dark /><p role="status">Oturum kontrol ediliyor…</p></main>;
+  if (!user) return <Login initialIssue={issue} onSuccess={(account) => { setIssue(""); setUser(account); }} />;
+  return <Dashboard key={user.id} user={user} onLogout={() => setUser(null)} />;
+}

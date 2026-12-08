@@ -1,0 +1,157 @@
+namespace Exam.Api;
+
+internal static class ExamRoles
+{
+    public const string Admin = "admin";
+    public const string Instructor = "instructor";
+    public const string Student = "student";
+}
+
+internal sealed class ExamState
+{
+    public List<ExamUser> Users { get; init; } = [];
+    public List<Question> Questions { get; init; } = [];
+    public List<ExamDefinition> Exams { get; init; } = [];
+    public List<ExamSession> Sessions { get; init; } = [];
+}
+
+internal sealed record ExamUser(
+    string Id,
+    string Email,
+    string Name,
+    string Role,
+    string PasswordHash);
+
+internal sealed record Question(
+    string Id,
+    string InstructorId,
+    string Prompt,
+    string Topic,
+    string Difficulty,
+    string[] Options,
+    int CorrectIndex);
+
+internal sealed record TopicQuota(string Topic, int Count);
+
+internal sealed record ExamDefinition(
+    string Id,
+    string InstructorId,
+    string Title,
+    string Mode,
+    int DurationMinutes,
+    TopicQuota[] TopicQuotas,
+    Question[] QuestionPool)
+{
+    public bool Published { get; set; }
+    public int QuestionCount => TopicQuotas.Sum(quota => quota.Count);
+}
+
+internal sealed class ExamSession
+{
+    public required string Id { get; init; }
+    public required string ExamId { get; init; }
+    public required string StudentId { get; init; }
+    public required DateTimeOffset Deadline { get; init; }
+    public string Status { get; set; } = "active";
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset QuestionOpenedAt { get; set; }
+    public List<string> SelectedQuestionIds { get; init; } = [];
+    public List<StudentAnswer> Answers { get; init; } = [];
+    public List<SecurityEvent> Events { get; init; } = [];
+    public string ReviewStatus { get; set; } = "pending";
+}
+
+internal sealed record StudentAnswer(
+    string QuestionId,
+    int OptionIndex,
+    string RequestId,
+    bool Correct,
+    double Seconds);
+
+internal sealed record SecurityEvent(string Id, string Type, DateTimeOffset At);
+
+internal sealed record UserView(string Id, string Email, string Name, string Role);
+
+internal sealed record QuestionView(
+    string Id,
+    string Prompt,
+    string Topic,
+    string Difficulty,
+    string[] Options,
+    int CorrectIndex);
+
+internal sealed record CurrentQuestionView(
+    string Id,
+    string Prompt,
+    string Topic,
+    string Difficulty,
+    string[] Options);
+
+internal sealed record ExamView(
+    string Id,
+    string Title,
+    string Mode,
+    int DurationMinutes,
+    int QuestionCount,
+    TopicQuota[] TopicQuotas,
+    bool Published);
+
+internal sealed record SessionView(
+    string Id,
+    string ExamId,
+    string Title,
+    string Mode,
+    string Status,
+    DateTimeOffset Deadline,
+    int AnsweredCount,
+    int QuestionCount,
+    CurrentQuestionView? CurrentQuestion,
+    ResultView? Result);
+
+internal sealed record ResultView(double Score, int CorrectCount, int QuestionCount);
+
+internal sealed record StudentResultView(
+    string SessionId,
+    string ExamId,
+    string Title,
+    string Mode,
+    double Score,
+    int CorrectCount,
+    int QuestionCount,
+    DateTimeOffset CompletedAt);
+
+internal sealed record ExamReportView(
+    int AttemptCount,
+    int CompletedCount,
+    double? Mean,
+    double? Median,
+    double? StdDev,
+    DistributionBucket[] Distribution,
+    QuestionReport[] Questions,
+    AttemptReport[] Attempts);
+
+internal sealed record DistributionBucket(string Label, int Count);
+
+internal sealed record QuestionReport(
+    string Id,
+    string Prompt,
+    int AnsweredCount,
+    double? CorrectRate,
+    double? AverageSeconds);
+
+internal sealed record AttemptReport(
+    string Id,
+    string StudentName,
+    string Status,
+    double? Score,
+    int RiskScore,
+    string ReviewStatus,
+    SecurityEvent[] Events);
+
+internal sealed record LoginRequest(string? Email, string? Password);
+internal sealed record CreateQuestionRequest(string? Prompt, string? Topic, string? Difficulty, string?[]? Options, int? CorrectIndex);
+internal sealed record CreateExamRequest(string? Title, string? Mode, int? DurationMinutes, TopicQuota?[]? TopicQuotas, bool Published);
+internal sealed record PublicationRequest(bool? Published);
+internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
+internal sealed record RecordEventRequest(string? EventId, string? Type);
+internal sealed record ReviewRequest(string? Status);

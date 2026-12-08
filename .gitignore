@@ -1,0 +1,29 @@
+# .NET
+**/bin/
+**/obj/
+*.user
+*.suo
+
+# Demo data and Data Protection keys
+**/App_Data/
+**/data/
+**/exam-store.json
+**/exam-store.json.*
+**/.keys/
+
+# Next.js
+**/node_modules/
+**/.next/
+**/out/
+**/next-env.d.ts
+*.tsbuildinfo
+
+# Machine-specific configuration and outputs
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+playwright-report/
+test-results/
+.DS_Store

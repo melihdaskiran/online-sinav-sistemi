@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
 import { formatDate, MutationFeedback, Panel, RequestFeedback, Table, useRequest, type FormState } from "./staff-ui";
 
@@ -80,11 +80,27 @@ function Users({ currentUserId }: { currentUserId: string }) {
   const [action, setAction] = useState<AccountAction | null>(null);
   const [recovery, setRecovery] = useState<RecoveryCode | null>(null);
   const [status, setStatus] = useState<FormState>({});
+  const actionHeading = useRef<HTMLHeadingElement>(null);
+  const actionTrigger = useRef<HTMLButtonElement>(null);
+  const usersHeading = useRef<HTMLHeadingElement>(null);
 
-  function chooseAction(user: User, kind: AccountAction["kind"]) {
+  useEffect(() => {
+    if (action || recovery) actionHeading.current?.focus();
+    else if (status.success) usersHeading.current?.focus();
+  }, [action, recovery, status.error, status.success]);
+
+  function chooseAction(user: User, kind: AccountAction["kind"], trigger: HTMLButtonElement) {
+    actionTrigger.current = trigger;
     setRecovery(null);
     setStatus({});
     setAction({ user, kind });
+  }
+
+  function closeAction() {
+    setAction(null);
+    setRecovery(null);
+    setStatus({});
+    actionTrigger.current?.focus();
   }
 
   async function confirmAction() {
@@ -116,11 +132,11 @@ function Users({ currentUserId }: { currentUserId: string }) {
       <CreateUser onCreated={users.reload} />
       <div className="form-grid">
         {action && (
-          <Panel title={actionDetails[action.kind].label} description={`${action.user.name} (${action.user.email})`}>
+          <Panel title={actionDetails[action.kind].label} headingRef={actionHeading} description={`${action.user.name} (${action.user.email})`}>
             <div className="form-grid">
               <p className="muted">{actionDetails[action.kind].description}</p>
               <div className="question-actions">
-                <button type="button" className="button button-secondary" disabled={status.pending} onClick={() => { setAction(null); setStatus({}); }}>Vazgeç</button>
+                <button type="button" className="button button-secondary" disabled={status.pending} onClick={closeAction}>Vazgeç</button>
                 <button type="button" className="button button-primary" disabled={status.pending} onClick={() => void confirmAction()}>
                   {status.pending ? "İşleniyor…" : "Onayla"}
                 </button>
@@ -130,16 +146,16 @@ function Users({ currentUserId }: { currentUserId: string }) {
           </Panel>
         )}
         {recovery && (
-          <Panel title="Parola kurtarma kodu" description={recovery.userName}>
+          <Panel title="Parola kurtarma kodu" headingRef={actionHeading} description={recovery.userName}>
             <div className="form-grid">
               <p className="muted">Kod bir kez kullanılabilir. Bu ekranı kapatmadan önce kodu hesap sahibine güvenli bir kanaldan iletin.</p>
               <label className="field"><span>Kurtarma kodu</span><input value={recovery.code} readOnly autoComplete="off" spellCheck={false} /></label>
               <p className="muted">Son kullanım zamanı <time dateTime={recovery.expiresAt}>{formatDate(recovery.expiresAt)}</time></p>
-              <button type="button" className="button button-secondary" onClick={() => setRecovery(null)}>Kodu gizle</button>
+              <button type="button" className="button button-secondary" onClick={closeAction}>Kodu gizle</button>
             </div>
           </Panel>
         )}
-        <Panel title="Kullanıcılar">
+        <Panel title="Kullanıcılar" headingRef={usersHeading}>
           {!action && <MutationFeedback state={status} />}
           {users.data ? users.data.length ? (
             <Table headings={["Ad", "E-posta", "Rol", "Durum", "İşlemler"]}>
@@ -154,10 +170,10 @@ function Users({ currentUserId }: { currentUserId: string }) {
                     <td><span className={`status-pill${user.disabled ? "" : " status-open"}`}>{user.disabled ? "Devre dışı" : "Etkin"}</span></td>
                     <td>{isCurrentUser ? <span className="muted">Bu hesap</span> : (
                       <div className="form-grid">
-                        <button type="button" className="button button-secondary" disabled={status.pending} onClick={() => chooseAction(user, statusAction)} aria-label={`${user.name}: ${actionDetails[statusAction].label}`}>
+                        <button type="button" className="button button-secondary" disabled={status.pending} onClick={(event) => chooseAction(user, statusAction, event.currentTarget)} aria-label={`${user.name}: ${actionDetails[statusAction].label}`}>
                           {user.disabled ? "Etkinleştir" : "Devre dışı bırak"}
                         </button>
-                        {!user.disabled && <button type="button" className="button button-secondary" disabled={status.pending} onClick={() => chooseAction(user, "recovery")} aria-label={`${user.name}: Kurtarma kodu oluştur`}>Kurtarma kodu</button>}
+                        {!user.disabled && <button type="button" className="button button-secondary" disabled={status.pending} onClick={(event) => chooseAction(user, "recovery", event.currentTarget)} aria-label={`${user.name}: Kurtarma kodu oluştur`}>Kurtarma kodu</button>}
                       </div>
                     )}</td>
                   </tr>

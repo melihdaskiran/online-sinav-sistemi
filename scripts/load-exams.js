@@ -4,9 +4,10 @@ import execution from 'k6/execution';
 import http from 'k6/http';
 import { Rate, Trend } from 'k6/metrics';
 
-// Each entry in LOAD_CREDENTIALS_FILE is { email, password, examId }.
-// Prepare fresh published exams and assign the listed students before every run.
+// Cold: { email, password, examId }. Warm: { email, cookie, examId }.
+// Use provision-load.mjs to prepare fresh local-only fixtures before each run.
 const baseUrl = (__ENV.LOAD_BASE_URL || 'http://127.0.0.1:5000').replace(/\/$/, '');
+const authMode = __ENV.LOAD_AUTH_MODE || 'cold';
 const vuCount = Number(__ENV.LOAD_VUS || 50);
 const latencyGoal = Number(__ENV.LOAD_P95_MS || 500);
 const thinkSeconds = Number(__ENV.LOAD_THINK_SECONDS ?? 0.25);
@@ -20,6 +21,7 @@ if (!Number.isInteger(vuCount) || vuCount < 1 || vuCount > 200) {
 if (!Number.isInteger(latencyGoal) || latencyGoal < 1 || !Number.isFinite(thinkSeconds) || thinkSeconds < 0) {
   throw new Error('LOAD_P95_MS pozitif bir tam sayı ve LOAD_THINK_SECONDS sıfır veya üzerinde olmalı.');
 }
+if (authMode !== 'cold' && authMode !== 'warm') throw new Error('LOAD_AUTH_MODE cold veya warm olmalı.');
 if (!__ENV.LOAD_CREDENTIALS_FILE) throw new Error('LOAD_CREDENTIALS_FILE gerekiyor.');
 
 const accounts = new SharedArray('sınava atanmış öğrenciler', () => {
@@ -34,24 +36,35 @@ const accounts = new SharedArray('sınava atanmış öğrenciler', () => {
   }
   const selected = entries.slice(0, vuCount);
   const emails = new Set();
+  const cookies = new Set();
   for (const entry of selected) {
-    if (typeof entry?.email !== 'string' || !entry.email.trim() || typeof entry.password !== 'string' ||
-        !entry.password || typeof entry.examId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(entry.examId)) {
-      throw new Error('Her kayıt email, password ve examId alanlarını içermeli.');
+    if (typeof entry?.email !== 'string' || !entry.email.trim() || typeof entry.examId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(entry.examId)) {
+      throw new Error('Her kayıt email ve examId alanlarını içermeli.');
+    }
+    if (authMode === 'cold' && (typeof entry.password !== 'string' || !entry.password)) {
+      throw new Error('Cold senaryosunda her hesap için password gerekiyor.');
+    }
+    if (authMode === 'warm') {
+      if (typeof entry.cookie !== 'string' || !/^(?:online-exam-local|__Host-online-exam)=[A-Za-z0-9_-]+$/.test(entry.cookie)) {
+        throw new Error('Warm senaryosunda her hesap için geçerli biçimde bir oturum çerezi gerekiyor.');
+      }
+      cookies.add(entry.cookie);
     }
     emails.add(entry.email.trim().toLowerCase());
   }
   if (emails.size !== vuCount) throw new Error('Öğrenci e-posta adresleri benzersiz olmalı.');
+  if (authMode === 'warm' && cookies.size !== vuCount) throw new Error('Oturum çerezleri benzersiz olmalı.');
   return selected;
 });
 
 const completedAttempts = new Rate('exam_attempt_completed');
-const latency = {
-  login: new Trend('exam_login_duration', true),
-  start: new Trend('exam_start_duration', true),
-  answer: new Trend('exam_answer_duration', true),
-  submit: new Trend('exam_submit_duration', true),
-};
+const routeMetrics = Object.fromEntries(['login', 'start', 'answer', 'submit'].map((route) => [route, {
+  latency: new Trend(`exam_${route}_duration`, true),
+  failure: new Rate(`exam_${route}_failed`),
+}]));
+
+http.setResponseCallback(http.expectedStatuses(200));
 
 export const options = {
   maxRedirects: 0,
@@ -66,13 +79,19 @@ export const options = {
   },
 };
 
-function post(path, name, body) {
+function post(path, name, body, cookie) {
   const response = http.post(`${baseUrl}${path}`, body ? JSON.stringify(body) : null, {
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Exam-Request': '1' },
-    tags: { name },
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Exam-Request': '1',
+      ...(cookie && { Cookie: cookie }),
+    },
+    tags: { name, auth_mode: authMode },
     timeout: '15s',
   });
-  latency[name].add(response.timings.duration);
+  routeMetrics[name].latency.add(response.timings.duration);
+  routeMetrics[name].failure.add(response.status !== 200);
   if (!check(response, { [`${name} HTTP 200`]: (value) => value.status === 200 })) {
     fail(`${name} HTTP ${response.status}`);
   }
@@ -89,10 +108,13 @@ export default function () {
   let completed = false;
   try {
     if (!account) fail('Bu VU için öğrenci kaydı bulunamadı.');
-    const user = post('/api/auth/login', 'login', { email: account.email, password: account.password });
-    if (user.role !== 'student') fail('Yük testi bir öğrenci hesabı gerektirir.');
+    if (authMode === 'cold') {
+      const user = post('/api/auth/login', 'login', { email: account.email, password: account.password });
+      if (user.role !== 'student') fail('Yük testi bir öğrenci hesabı gerektirir.');
+    }
+    const cookie = authMode === 'warm' ? account.cookie : undefined;
 
-    let session = post(`/api/exams/${account.examId}/sessions`, 'start');
+    let session = post(`/api/exams/${account.examId}/sessions`, 'start', undefined, cookie);
     if (session.status !== 'active' || session.answeredCount !== 0 || !session.id ||
         !Number.isInteger(session.questionCount) || session.questionCount < 1 || session.questionCount > 60) {
       fail('Sınav katılıma açık ve bu kullanıcı için yeni bir oturum olmalı.');
@@ -108,11 +130,11 @@ export default function () {
         questionId: question.id,
         optionIndex: (vuId + index) % question.options.length,
         requestId: `load-${vuId}-${index}`,
-      });
+      }, cookie);
       if (session.answeredCount !== index + 1) fail('Cevap kaydı beklenen sırada ilerlemedi.');
     }
 
-    const result = post(`/api/sessions/${id}/submit`, 'submit');
+    const result = post(`/api/sessions/${id}/submit`, 'submit', undefined, cookie);
     completed = result.status === 'submitted' && result.answeredCount === questionCount && result.result === null;
     if (!completed) fail('Sınav teslimi tamamlanamadı.');
   } finally {

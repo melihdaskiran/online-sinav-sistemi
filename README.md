@@ -96,7 +96,9 @@ Parolalar ASP.NET Core Identity parola özetleyicisiyle saklanır. Kimlik doğru
 
 Sunucu her istekte rolü ve ilgili kayıt sahipliğini denetler. Eğitmenler kendi sınavlarını ve raporlarını yönetir. Öğrenciler kendi atamalarını, oturumlarını ve yayımlanan sonuçlarını görür. Öğrenciye soru metni, konu ve şıklar gönderilir. Soru güçlüğü ve cevap anahtarı eğitmen sorgularında kullanılır.
 
-EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. API örnekleri veritabanı işlemlerini PostgreSQL danışma kilidiyle sıraya alır. Bu modelin eşzamanlı yük sınırı k6 ölçümleriyle belirlenebilir.
+EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. Sınav başlatma, cevap kaydetme ve teslim sorguları yalnızca ilgili sınav ve öğrenci oturumunu yükler. Eğitmen raporu isteğinde yalnızca eğitmenin sahip olduğu ilgili sınavın kayıtları yüklenir. API örnekleri, sınav işlemlerini PostgreSQL danışma kilidiyle sıraya alır.
+
+Giriş, parola doğrulamasından sonra ilgili kullanıcı satırını kilitleyerek güncel parolayı ve hesabın etkinliğini yeniden denetler. Parola değişikliği ve hesap kapatma, aynı kullanıcı satırını güncelledikten sonra giriş oturumlarını iptal eder. Böylece eşzamanlı bir giriş hesabı kapatılmış veya parolası değiştirilmiş bir kullanıcının önceki kimlik bilgileriyle geçerli oturum bırakamaz. Süresi dolan giriş kayıtları başlangıçta ve saatte bir temizlenir.
 
 ## Sınav kuralları
 
@@ -212,16 +214,19 @@ Betik gerçek seçici ve HTTP akışını çalıştırır, cevap davranışını
 
 ### Eşzamanlı yük testi
 
-Yalnızca yalıtılmış yerel test ortamında her sanal kullanıcı için ayrı bir öğrenci hesabı ve oturum açılmamış sınav ataması hazırlayın. Öğrenci, parola ve sınav kimliğini içeren JSON dizisini Git dışında saklayın. Dizin biçimi `[{ "email": "...", "password": "...", "examId": "..." }]`. 200 kullanıcılık senaryoyu en az iki sınava bölün.
+Yalıtılmış yerel API ve PostgreSQL test veritabanı kullanın. `provision-load.mjs` gerçek API üzerinden ayrı öğrenci hesapları oluşturur ve her sınava en fazla 100 öğrenci atar. `cold` seçeneği ölçüme giriş isteğini dâhil eder. `warm` seçeneği girişleri önceden tamamlayıp sınav başlatma, cevap kaydetme ve teslimi ölçer. Betik kimlik bilgileri dosyasını `0600` izniyle oluşturur. Yeni bir dosya yolu kullanın ve parolaları veya oturum çerezlerini içeren dosyayı Git dışında tutun.
 
 ~~~bash
-LOAD_BASE_URL=http://127.0.0.1:5077 LOAD_VUS=50 \
-  LOAD_CREDENTIALS_FILE=/ozel/yol/performans-hesaplari.json k6 run scripts/load-exams.js
+export LOAD_ADMIN_EMAIL="$SMOKE_ADMIN_EMAIL" LOAD_ADMIN_PASSWORD="$SMOKE_ADMIN_PASSWORD"
+export LOAD_BASE_URL=http://127.0.0.1:5077 LOAD_VUS=50 LOAD_AUTH_MODE=warm
+export LOAD_CREDENTIALS_FILE=/ozel/yol/performans-oturumlari.json
+node scripts/provision-load.mjs
+k6 run scripts/load-exams.js
 ~~~
 
-Aynı adımları 100 ve 200 kullanıcıyla, yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Bütün öğrencilerin tek kaynaktan aynı API örneğine giriş yaptığı senaryoda kaynak bazlı giriş sınırı sonucu etkiler. Donanım, ağ ve veri boyutunu sonuçlarla birlikte kaydedin.
+Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Her çalıştırma için donanımı, veri setini ve girişin ölçüme dâhil olup olmadığını kaydedin. Tek kaynaktan bir API örneğine eşzamanlı giriş yapıldığında kaynak bazlı giriş sınırı `cold` sonucuna yansır.
 
-#### Cloud ölçümü
+#### Giriş dâhil ilk Cloud ölçümü
 
 Ölçüm, 2 vCPU kotası ve 8 GiB bellek sınırı olan Cloud ortamında PostgreSQL 17, tek API örneği, üç soruluk sınavlar ve 250 ms cevap düşünme aralığıyla yapıldı. Her senaryo boş oturumlarla başladı.
 
@@ -231,7 +236,19 @@ Aynı adımları 100 ve 200 kullanıcıyla, yeni sınav atamalarıyla tekrarlay�
 | 100 | 58 / 100 | 14,99 sn | 1,49 sn | %10,76 |
 | 200 | 57 / 200 | 14,99 sn | 1,12 sn | %29,48 |
 
-İlk ölçümde bağlantı tükenmesi HTTP 500 yanıtları üretti. API başına varsayılan bağlantı havuzu 16 ile sınırlandırıldı ve API içindeki işlemler bağlantı açmadan önce sıraya alındı. Tekrarda HTTP 500 gözlenmedi. 100 kullanıcıda 42 giriş isteği zaman aşımına uğradı. 200 kullanıcıda zaman aşımına ek olarak tek kaynak için giriş sınırından 80 HTTP 429 yanıtı geldi. Hedef gecikme ve tamamlanma oranına ulaşmak için oturum işlemlerindeki veritabanı sorgularını daraltmak ve üretim kapasitesini ayrıca ölçmek gerekiyor. Havuz boyutu, sunucu kapasitesine ve API örneği sayısına göre bağlantı dizesindeki `Maximum Pool Size` ile ayarlanabilir.
+İlk ölçümde bağlantı tükenmesi HTTP 500 yanıtları üretti. API başına varsayılan bağlantı havuzu 16 ile sınırlandırıldı ve sınav işlemleri bağlantı açmadan önce sıraya alındı. Tekrarda HTTP 500 gözlenmedi. 100 kullanıcıda 42 giriş isteği zaman aşımına uğradı. 200 kullanıcıda zaman aşımına ek olarak tek kaynak için giriş sınırından 80 HTTP 429 yanıtı geldi. Havuz boyutu, sunucu kapasitesine ve API örneği sayısına göre bağlantı dizesindeki `Maximum Pool Size` ile ayarlanabilir.
+
+#### Önceden giriş yapılmış Cloud karşılaştırması
+
+9 Aralık 2026 ölçümünde `0a00b3a` ile güncellenmiş API, aynı PostgreSQL 17 test verisinin kopyaları üzerinde k6 1.4.2 ile karşılaştırıldı. Cloud ortamında 2 vCPU, 8 GiB bellek sınırı ve tek API örneği kullanıldı. İki adet üç soruluk sınava en fazla 100 öğrenci atandı. Cevap öncesi düşünme süresi 250 ms, istek zaman aşımı 15 saniyeydi. Her senaryo boş sınav oturumlarıyla başladı ve tek kez ölçüldü. Bu karşılaştırmada giriş istekleri ölçüm başlamadan tamamlandı.
+
+| Eşzamanlı öğrenci | Önce tamamlanan | Sonra tamamlanan | Önce tüm istekler p95 | Sonra tüm istekler p95 | Sonra cevap kaydı p95 | Sonra HTTP hata oranı |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0 / 50 | 50 / 50 | 15,00 sn | 1,36 sn | 0,45 sn | %0 |
+| 100 | 0 / 100 | 100 / 100 | 14,99 sn | 1,31 sn | 1,31 sn | %0 |
+| 200 | 0 / 200 | 200 / 200 | 14,98 sn | 1,31 sn | 1,24 sn | %0 |
+
+Önceki sürümde aynı anda sınav başlatıldığında PostgreSQL bağlantı ve sorgu zaman aşımları görüldü. Güncellenmiş sürüm ölçülen 1.750 HTTP isteğinin tamamını başarıyla karşıladı. Tüm istekler için 500 ms p95 hedefi üç senaryoda da aşıldı. Toplu giriş kapasitesi için ayrıca `cold` ölçümü gerekir.
 
 Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
 
@@ -241,7 +258,7 @@ Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. 
 | --- | --- | --- |
 | P1 | Sabit ve adaptif seçim simülasyonunu gerçek pilot verisiyle karşılaştır. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
-| P2 | Birden fazla API örneğinde ortak canlı bildirim ve daha dar veritabanı işlem kapsamı geliştir. | k6 senaryolarında p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
+| P2 | Birden fazla API örneği arasında canlı bildirimleri paylaş ve toplu giriş kapasitesini ölç. | Farklı kaynaklardan eşzamanlı girişleri ve başka API örneğinde açık eğitmen ekranına ulaşan bildirimleri doğrula. |
 
 İlk pilot için en yararlı gösterge, yeniden bağlanma ve yinelenen istek sonrasında her soruya tek geçerli yanıt kaldığını gösteren uçtan uca bir senaryodur. Kurumsal denemeden önce gerçek kullanıcı kimliği yönetimi, sonuç erişim politikası, veri saklama süresi ve erişilebilirlik denetimi tamamlanmalıdır.
 

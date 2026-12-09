@@ -163,7 +163,7 @@ export function Student({ userId, name, section, onSection }: {
           {loading && <p className="empty-state" role="status">Sonuçlar yükleniyor…</p>}
           {!loading && !issue && results.length === 0 && <p className="empty-state">Henüz tamamlanmış sınavın yok.</p>}
           {results.length > 0 && (
-            <div className="table-wrap">
+            <div className="table-wrap" tabIndex={0}>
               <table className="data-table">
                 <thead><tr><th scope="col">Sınav</th><th scope="col">Tür</th><th scope="col">Puan</th><th scope="col">Doğru</th><th scope="col">Tamamlanma</th><th scope="col">Sonuç durumu</th></tr></thead>
                 <tbody>{results.map((result) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { api, errorMessage } from "./api";
 
 type RequestState<T> = { data?: T; error?: string };
@@ -42,17 +42,19 @@ export function useRequest<T>(path: string) {
 
 export function Panel({
   title,
+  headingRef,
   description,
   children,
 }: {
   title: string;
+  headingRef?: Ref<HTMLHeadingElement>;
   description?: string;
   children: ReactNode;
 }) {
   return (
     <section className="content-panel">
       <header className="panel-title">
-        <h2>{title}</h2>
+        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h2>
         {description && <p>{description}</p>}
       </header>
       {children}
@@ -80,7 +82,7 @@ export function RequestFeedback({
 
 export function Table({ headings, children }: { headings: string[]; children: ReactNode }) {
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" tabIndex={0}>
       <table className="data-table">
         <thead>
           <tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr>

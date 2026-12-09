@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Maximize, ShieldCheck } from "lucide-react";
 import { api, errorMessage } from "./api";
@@ -61,8 +61,15 @@ export function ExamSession({ session, onSession, onLeave }: {
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const questionPrompt = useRef<HTMLLegendElement>(null);
+  const statusHeading = useRef<HTMLHeadingElement>(null);
   const seconds = Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000));
   const localDeadlineReached = seconds === 0;
+
+  useEffect(() => {
+    const target = active && question?.id && !confirmed ? questionPrompt.current : statusHeading.current;
+    target?.focus();
+  }, [active, confirmed, question?.id]);
 
   useEffect(() => {
     const pending = pendingAnswer(cacheKey);
@@ -223,7 +230,7 @@ export function ExamSession({ session, onSession, onLeave }: {
     return (
       <section className="content-panel result-panel" aria-labelledby="exam-result-title">
         <span className="metric-icon metric-teal"><CheckCircle2 size={25} aria-hidden="true" /></span>
-        <h1 id="exam-result-title">{session.status === "expired" ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
+        <h1 id="exam-result-title" ref={statusHeading} tabIndex={-1}>{session.status === "expired" ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
         <p className="muted">{session.title}</p>
         {session.result ? (
           <div className="result-grade"><strong>{gradeFormat.format(session.result.score)}</strong><span>/ 100 puan</span><small>{session.result.correctCount} / {session.result.questionCount} doğru yanıt</small></div>
@@ -254,7 +261,7 @@ export function ExamSession({ session, onSession, onLeave }: {
           <form className="content-panel question-panel" onSubmit={saveAnswer}>
             <div className="question-meta"><span>Soru {session.answeredCount + 1} / {session.questionCount}</span><span className="status-pill">{question.topic}</span></div>
             <fieldset className="question-options" disabled={busy}>
-              <legend>{question.prompt}</legend>
+              <legend ref={questionPrompt} tabIndex={-1}>{question.prompt}</legend>
               {question.options.map((option, index) => (
                 <label key={index} className="question-option">
                   <input type="radio" name="answer" checked={chosenOption === index} onChange={() => setChoice({ questionId: question.id, optionIndex: index })} />
@@ -269,7 +276,7 @@ export function ExamSession({ session, onSession, onLeave }: {
           </form>
         ) : (
           <section className="content-panel question-panel" aria-labelledby="finish-heading">
-            <h2 id="finish-heading">{question ? "Sınavı erken bitir?" : "Yanıtların kaydedildi"}</h2>
+            <h2 id="finish-heading" ref={statusHeading} tabIndex={-1}>{question ? "Sınavı erken bitir?" : "Yanıtların kaydedildi"}</h2>
             <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Oturumu tamamlamak için sınavı gönder."}</p>
             <div className="question-actions">
               {question && <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(false)}>Sınava dön</button>}

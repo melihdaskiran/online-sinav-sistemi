@@ -59,24 +59,25 @@ internal sealed class Accounts(IDbContextFactory<ExamDbContext> factory, TimePro
             return null;
         }
 
-        // Serialize password rotation with ticket issuance. A password verified in an old snapshot
-        // must not allow a login after credentials have changed.
-        using var lease = await transactionGate.EnterAsync(cancellation);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
-        await db.Database.ExecuteSqlRawAsync(PostgresExamStore.TransactionLock, cancellation);
-        if (!await db.Users.AnyAsync(user => user.Id == account.Id && !user.Disabled &&
-                user.PasswordHash == account.PasswordHash, cancellation))
+        // A row lock serializes ticket issuance with updates to this account. Recheck the exact hash
+        // because password verification happened before the lock, without holding a database connection.
+        var current = await db.Users.FromSql($"""
+            SELECT * FROM users WHERE "Id" = {account.Id} FOR NO KEY UPDATE
+            """).AsNoTracking().SingleOrDefaultAsync(cancellation);
+        if (current is null || current.Disabled || current.PasswordHash != account.PasswordHash)
         {
             return null;
         }
 
         var now = clock.GetUtcNow();
-        await db.LoginSessions.Where(session => session.ExpiresAt <= now).ExecuteDeleteAsync(cancellation);
-        var session = new LoginSession(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), account.Id, now.AddHours(8));
+        await db.LoginSessions.Where(session => session.UserId == current.Id && session.ExpiresAt <= now)
+            .ExecuteDeleteAsync(cancellation);
+        var session = new LoginSession(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), current.Id, now.AddHours(8));
         db.LoginSessions.Add(session);
         await db.SaveChangesAsync(cancellation);
         await transaction.CommitAsync(cancellation);
-        return (View(account), session);
+        return (View(current), session);
     }
 
     public async Task<UserView?> ValidateAsync(string id, string userId, CancellationToken cancellation)

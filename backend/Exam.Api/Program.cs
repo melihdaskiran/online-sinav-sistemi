@@ -51,6 +51,7 @@ builder.Services.AddSingleton<ExamTransactionGate>();
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<Accounts>();
+builder.Services.AddHostedService<ExpiredLoginCleanup>();
 builder.Services.AddSingleton<AccountManagement>();
 builder.Services.AddSingleton<StudentGroups>();
 builder.Services.AddSingleton<ExamSessionActivity>();
@@ -254,32 +255,34 @@ api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrinci
     live.Publish(exam.Id);
     return exam;
 }).RequireAuthorization(ExamRoles.Instructor);
-api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service) =>
-    service.GetReport(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
-api.MapGet("/exams/{examId}/report.csv", (string examId, ClaimsPrincipal user, ExamService service) =>
-    Results.File(ExamReportCsv.Create(service.GetReport(UserId(user), examId)), "text/csv; charset=utf-8", "sinav-raporu.csv"))
-    .RequireAuthorization(ExamRoles.Instructor);
-api.MapPost("/exams/{examId}/sessions", (string examId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.GetReportAsync(UserId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
+api.MapGet("/exams/{examId}/report.csv", async (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    Results.File(ExamReportCsv.Create(await service.GetReportAsync(UserId(user), examId, cancellation)),
+        "text/csv; charset=utf-8", "sinav-raporu.csv")).RequireAuthorization(ExamRoles.Instructor);
+api.MapPost("/exams/{examId}/sessions", async (string examId, ClaimsPrincipal user, ExamService service,
+    ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    var session = service.StartSession(UserId(user), examId);
+    var session = await service.StartSessionAsync(UserId(user), examId, cancellation);
     live.Publish(session.ExamId);
     return session;
 }).RequireAuthorization(ExamRoles.Student);
 
 var sessions = api.MapGroup("/sessions/{sessionId}");
-sessions.MapGet("", (string sessionId, ClaimsPrincipal user, ExamService service) =>
-    service.GetSession(UserId(user), sessionId)).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/answers", (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user, ExamService service) =>
-    service.SaveAnswer(UserId(user), sessionId, request)).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/submit", (string sessionId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+sessions.MapGet("", (string sessionId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.GetSessionAsync(UserId(user), sessionId, cancellation)).RequireAuthorization(ExamRoles.Student);
+sessions.MapPost("/answers", (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.SaveAnswerAsync(UserId(user), sessionId, request, cancellation)).RequireAuthorization(ExamRoles.Student);
+sessions.MapPost("/submit", async (string sessionId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    var session = service.SubmitSession(UserId(user), sessionId);
+    var session = await service.SubmitSessionAsync(UserId(user), sessionId, cancellation);
     live.Publish(session.ExamId);
     return session;
 }).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/events", (string sessionId, RecordEventRequest request, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+sessions.MapPost("/events", async (string sessionId, RecordEventRequest request, ClaimsPrincipal user, ExamService service,
+    ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    if (service.RecordEvent(UserId(user), sessionId, request) is { } examId)
+    if (await service.RecordEventAsync(UserId(user), sessionId, request, cancellation) is { } examId)
     {
         live.Publish(examId);
     }
@@ -299,17 +302,18 @@ sessions.MapPost("/heartbeat", async (string sessionId, ClaimsPrincipal user, Ex
     }
     return Results.NoContent();
 }).RequireAuthorization(ExamRoles.Student).RequireRateLimiting("exam-heartbeat");
-sessions.MapPatch("/review", (string sessionId, ReviewRequest request, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+sessions.MapPatch("/review", async (string sessionId, ReviewRequest request, ClaimsPrincipal user, ExamService service,
+    ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    if (service.ReviewSession(UserId(user), sessionId, request) is { } examId)
+    if (await service.ReviewSessionAsync(UserId(user), sessionId, request, cancellation) is { } examId)
     {
         live.Publish(examId);
     }
     return Results.NoContent();
 }).RequireAuthorization(ExamRoles.Instructor);
 
-api.MapGet("/results", (ClaimsPrincipal user, ExamService service) =>
-    service.ListResults(UserId(user))).RequireAuthorization(ExamRoles.Student);
+api.MapGet("/results", (ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.ListResultsAsync(UserId(user), cancellation)).RequireAuthorization(ExamRoles.Student);
 
 app.Run();
 

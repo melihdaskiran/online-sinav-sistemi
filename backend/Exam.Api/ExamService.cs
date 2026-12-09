@@ -180,7 +180,8 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         return StaffView(state, exam, now);
     });
 
-    public SessionView StartSession(string studentId, string examId) => store.Write((state, now) =>
+    public Task<SessionView> StartSessionAsync(
+        string studentId, string examId, CancellationToken cancellation) => store.WriteScopedAsync((state, now) =>
     {
         RequireActiveUser(state, studentId, ExamRoles.Student);
         var exam = state.Exams.Find(exam => exam.Id == examId) ?? throw NotFound("Sınav bulunamadı.");
@@ -210,15 +211,17 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         SelectNextQuestion(exam, session, now);
         state.Sessions.Add(session);
         return ToSessionView(session, exam);
-    });
+    }, ExamStoreScope.ForStudentExam(studentId, examId), cancellation);
 
-    public SessionView GetSession(string studentId, string sessionId) => store.Read(state =>
+    public Task<SessionView> GetSessionAsync(
+        string studentId, string sessionId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
     {
         var session = FindOwnedSession(state, studentId, sessionId);
         return ToSessionView(session, SessionExam(state, session));
-    });
+    }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
 
-    public SessionView SaveAnswer(string studentId, string sessionId, SaveAnswerRequest request)
+    public Task<SessionView> SaveAnswerAsync(
+        string studentId, string sessionId, SaveAnswerRequest request, CancellationToken cancellation)
     {
         var requestId = RequireText(request.RequestId, "İstek kimliği", 1, 100);
         var questionId = RequireText(request.QuestionId, "Soru kimliği", 1, 100);
@@ -227,7 +230,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Geçerli bir cevap seçeneği gerekir.");
         }
 
-        return store.Write((state, now) =>
+        return store.WriteScopedAsync((state, now) =>
         {
             var session = FindOwnedSession(state, studentId, sessionId);
             var exam = SessionExam(state, session);
@@ -257,10 +260,11 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
                 optionIndex == question.CorrectIndex, Math.Max(0, (now - session.QuestionOpenedAt).TotalSeconds)));
             SelectNextQuestion(exam, session, now);
             return ToSessionView(session, exam);
-        });
+        }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
     }
 
-    public SessionView SubmitSession(string studentId, string sessionId) => store.Write((state, now) =>
+    public Task<SessionView> SubmitSessionAsync(
+        string studentId, string sessionId, CancellationToken cancellation) => store.WriteScopedAsync((state, now) =>
     {
         var session = FindOwnedSession(state, studentId, sessionId);
         if (session.Status == "active")
@@ -269,9 +273,10 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             session.CompletedAt = now;
         }
         return ToSessionView(session, SessionExam(state, session));
-    });
+    }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
 
-    public string? RecordEvent(string studentId, string sessionId, RecordEventRequest request)
+    public Task<string?> RecordEventAsync(
+        string studentId, string sessionId, RecordEventRequest request, CancellationToken cancellation)
     {
         var eventId = RequireText(request.EventId, "Olay kimliği", 1, 100);
         var type = request.Type;
@@ -280,7 +285,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Geçerli bir olay türü gerekir.");
         }
 
-        return store.Write((state, now) =>
+        return store.WriteScopedAsync<string?>((state, now) =>
         {
             var session = FindOwnedSession(state, studentId, sessionId);
             var previous = session.Events.Find(item => item.Id == eventId);
@@ -294,10 +299,11 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
                 return session.ExamId;
             }
             return null;
-        });
+        }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
     }
 
-    public string? ReviewSession(string instructorId, string sessionId, ReviewRequest request)
+    public Task<string?> ReviewSessionAsync(
+        string instructorId, string sessionId, ReviewRequest request, CancellationToken cancellation)
     {
         var status = request.Status;
         if (status is not ("pending" or "reviewed"))
@@ -305,21 +311,23 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Geçerli bir inceleme durumu gerekir.");
         }
 
-        return store.Write((state, _) =>
+        return store.WriteScopedAsync<string?>((state, _) =>
         {
-            var session = state.Sessions.Find(session => session.Id == sessionId)
+            RequireActiveUser(state, instructorId, ExamRoles.Instructor);
+            var session = state.Sessions.Find(session => session.Id == sessionId && state.Exams.Any(exam =>
+                exam.Id == session.ExamId && exam.InstructorId == instructorId))
                 ?? throw NotFound("Sınav oturumu bulunamadı.");
-            FindOwnedExam(state, instructorId, session.ExamId);
             if (session.ReviewStatus == status)
             {
                 return null;
             }
             session.ReviewStatus = status;
             return session.ExamId;
-        });
+        }, ExamStoreScope.ForInstructorSession(instructorId, sessionId), cancellation);
     }
 
-    public StudentResultView[] ListResults(string studentId) => store.Read(state =>
+    public Task<StudentResultView[]> ListResultsAsync(
+        string studentId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
     {
         RequireActiveUser(state, studentId, ExamRoles.Student);
         return state.Sessions.Where(session => session.StudentId == studentId && session.CompletedAt.HasValue)
@@ -331,14 +339,15 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
                 return new StudentResultView(session.Id, exam.Id, exam.Title, exam.Mode,
                     result?.Score, result?.CorrectCount, exam.QuestionCount, session.CompletedAt!.Value, exam.ResultsPublishedAt);
             }).ToArray();
-    });
+    }, ExamStoreScope.ForStudentResults(studentId), cancellation);
 
-    public ExamReportView GetReport(string instructorId, string examId) => store.Read(state =>
+    public Task<ExamReportView> GetReportAsync(
+        string instructorId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
     {
         var exam = FindOwnedExam(state, instructorId, examId);
         var sessions = state.Sessions.Where(session => session.ExamId == examId).ToArray();
         return ExamStatistics.Create(exam, sessions, state.Users);
-    });
+    }, ExamStoreScope.ForInstructorReport(instructorId, examId), cancellation);
 
     internal static ResultView CalculateResult(ExamSession session, ExamDefinition exam)
     {

@@ -674,3 +674,31 @@ await step('CSV dışa aktarımı sınav sahibine açık, formül metni güvenli
   await admin('GET', path, { status: 403 });
   await anonymous('GET', path, { status: 401 });
 });
+
+await step('Hesap kapatma eşzamanlı girişlerden kalan çerezleri de iptal ediyor', async () => {
+  const email = `suspend-race-${fixture}@exam-test.invalid`;
+  const user = await admin('POST', '/api/users', {
+    body: { email, role: 'student', name: 'Eşzamanlı hesap kontrolü', password }, status: 201,
+  });
+  const path = `/api/users/${user.id}/status`;
+  const priorSession = client(peerUrl ?? baseUrl);
+  await login(priorSession, email, 'student');
+
+  const competingSessions = [client(), client(peerUrl ?? baseUrl), client()];
+  const [disabled] = await Promise.all([
+    admin('PATCH', path, { body: { disabled: true } }),
+    ...competingSessions.map(actor => actor('POST', '/api/auth/login', {
+      body: { email, password }, status: [200, 401],
+    })),
+  ]);
+  assert.equal(disabled.disabled, true);
+  for (const actor of [priorSession, ...competingSessions]) {
+    await actor('GET', '/api/auth/me', { status: 401 });
+  }
+
+  await admin('PATCH', path, { body: { disabled: false } });
+  for (const actor of [priorSession, ...competingSessions]) {
+    await actor('GET', '/api/auth/me', { status: 401 });
+  }
+  await login(client(), email, 'student');
+});

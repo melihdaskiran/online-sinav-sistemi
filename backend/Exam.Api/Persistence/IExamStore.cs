@@ -4,6 +4,46 @@ internal interface IExamStore
 {
     TResult Read<TResult>(Func<ExamState, TResult> query);
     TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change);
+    Task<TResult> ReadScopedAsync<TResult>(Func<ExamState, TResult> query, ExamStoreScope scope, CancellationToken cancellation);
+    Task<TResult> WriteScopedAsync<TResult>(Func<ExamState, DateTimeOffset, TResult> change, ExamStoreScope scope, CancellationToken cancellation);
+}
+
+internal sealed class ExamStoreScope
+{
+    internal enum Target
+    {
+        StudentExam,
+        StudentSession,
+        StudentResults,
+        InstructorReport,
+        InstructorSession
+    }
+
+    private ExamStoreScope(Target kind, string actorId, string? resourceId = null)
+    {
+        Kind = kind;
+        ActorId = actorId;
+        ResourceId = resourceId;
+    }
+
+    internal Target Kind { get; }
+    internal string ActorId { get; }
+    internal string? ResourceId { get; }
+
+    public static ExamStoreScope ForStudentExam(string studentId, string examId) =>
+        new(Target.StudentExam, studentId, examId);
+
+    public static ExamStoreScope ForStudentSession(string studentId, string sessionId) =>
+        new(Target.StudentSession, studentId, sessionId);
+
+    public static ExamStoreScope ForStudentResults(string studentId) =>
+        new(Target.StudentResults, studentId);
+
+    public static ExamStoreScope ForInstructorReport(string instructorId, string examId) =>
+        new(Target.InstructorReport, instructorId, examId);
+
+    public static ExamStoreScope ForInstructorSession(string instructorId, string sessionId) =>
+        new(Target.InstructorSession, instructorId, sessionId);
 }
 
 internal static class SessionExpiry

@@ -64,9 +64,10 @@ internal sealed class AccountManagement(IDbContextFactory<ExamDbContext> factory
         if (user.Disabled != disabled)
         {
             user.Disabled = disabled;
-            await Accounts.RevokeUserCredentialsAsync(db, userId, cancellation);
             AddAudit(db, actorId, userId, disabled ? "account_disabled" : "account_enabled", clock.GetUtcNow());
+            // Update the account row before revoking tickets so a concurrent login cannot be missed.
             await db.SaveChangesAsync(cancellation);
+            await Accounts.RevokeUserCredentialsAsync(db, userId, cancellation);
         }
         await transaction.CommitAsync(cancellation);
         return Accounts.View(user);

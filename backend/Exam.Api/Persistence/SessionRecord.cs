@@ -10,6 +10,9 @@ internal sealed class SessionRecord
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset QuestionOpenedAt { get; set; }
     public string ReviewStatus { get; set; } = "pending";
+    // Written by the activity service. Keep these out of the exam snapshot and API views.
+    public string? LastActivityLoginId { get; set; }
+    public DateTimeOffset? LastActivityAt { get; set; }
     public List<SessionQuestionRecord> SelectedQuestions { get; init; } = [];
     public List<AnswerRecord> Answers { get; init; } = [];
     public List<EventRecord> Events { get; init; } = [];
@@ -48,6 +51,11 @@ internal sealed class SessionRecord
         CompletedAt = session.CompletedAt?.ToUniversalTime();
         QuestionOpenedAt = session.QuestionOpenedAt.ToUniversalTime();
         ReviewStatus = session.ReviewStatus;
+        if (session.Status != "active")
+        {
+            LastActivityLoginId = null;
+            LastActivityAt = null;
+        }
 
         // The service only appends questions, accepted answers, and recorded events.
         var nextQuestionPosition = SelectedQuestions.Count;

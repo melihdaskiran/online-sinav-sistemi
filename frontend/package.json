@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",
+    "@microsoft/signalr": "^11.0.0",
     "lucide-react": "^0.468.0",
     "next": "^16.1.0",
     "react": "^19.2.0",

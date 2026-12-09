@@ -5,6 +5,7 @@ using Exam.Api;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -52,6 +53,10 @@ builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddSingleton<AccountManagement>();
 builder.Services.AddSingleton<StudentGroups>();
+builder.Services.AddSingleton<ExamSessionActivity>();
+builder.Services.AddSignalR(options => options.MaximumReceiveMessageSize = 2048);
+builder.Services.AddSingleton<ExamLiveUpdates>();
+builder.Services.AddHostedService<ExamLiveUpdates>(services => services.GetRequiredService<ExamLiveUpdates>());
 var directoryPath = Path.GetFullPath(keyPath);
 const UnixFileMode privateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 var keyDirectory = OperatingSystem.IsWindows()
@@ -67,10 +72,13 @@ builder.Services.AddDataProtection()
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.OnRejected = (context, _) => new ValueTask(Error(context.HttpContext, 429, "Çok fazla giriş denemesi. Biraz bekleyip tekrar deneyin."));
+    options.OnRejected = (context, _) => new ValueTask(Error(context.HttpContext, 429, "Çok fazla istek. Biraz bekleyip tekrar deneyin."));
     options.AddPolicy("credentials", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("exam-heartbeat", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue("login_session") ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 18, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -111,7 +119,6 @@ _ = app.Services.GetRequiredService<IExamStore>();
 app.UseForwardedHeaders();
 app.UseExceptionHandler(error => error.Run(context => Error(context, 500, "Sunucu işlemi tamamlayamadı.")));
 app.UseRouting();
-app.UseRateLimiter();
 app.UseStatusCodePages(async context =>
 {
     var status = context.HttpContext.Response.StatusCode;
@@ -136,10 +143,12 @@ app.Use(async (context, next) =>
     }
     context.Response.Headers.XContentTypeOptions = "nosniff";
     var origin = context.Request.Headers.Origin;
+    var changesState = context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE";
+    var liveEndpoint = context.Request.Path.StartsWithSegments("/api/live-exams");
     if (context.Request.Path.StartsWithSegments("/api") &&
-        context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE" &&
-        (context.Request.Headers["X-Exam-Request"].ToString() != "1"
-            || origin.Count > 0 && !string.Equals(origin.ToString(), publicOrigin, StringComparison.OrdinalIgnoreCase)))
+        (changesState && context.Request.Headers["X-Exam-Request"].ToString() != "1"
+            || (changesState || liveEndpoint) && origin.Count > 0 &&
+                !string.Equals(origin.ToString(), publicOrigin, StringComparison.OrdinalIgnoreCase)))
     {
         await Error(context, 403, "İstek kaynağı doğrulanamadı.");
         return;
@@ -156,6 +165,14 @@ app.Use(async (context, next) =>
 });
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
+
+app.MapHub<ExamLiveHub>("/api/live-exams", options =>
+{
+    options.Transports = HttpTransportType.LongPolling;
+    options.CloseOnAuthenticationExpiration = true;
+    options.LongPolling.PollTimeout = TimeSpan.FromSeconds(20);
+}).RequireAuthorization(ExamRoles.Instructor);
 
 var api = app.MapGroup("/api");
 api.MapGet("/health", async (Accounts accounts, CancellationToken cancellation) =>
@@ -231,31 +248,63 @@ api.MapPatch("/exams/{examId}/publication", (string examId, PublicationRequest r
     service.SetPublication(UserId(user), examId, request)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPatch("/exams/{examId}/access", (string examId, ExamAccessRequest request, ClaimsPrincipal user, ExamService service) =>
     service.SetAccess(UserId(user), examId, request)).RequireAuthorization(ExamRoles.Instructor);
-api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrincipal user, ExamService service) =>
-    service.PublishResults(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
+api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+{
+    var exam = service.PublishResults(UserId(user), examId);
+    live.Publish(exam.Id);
+    return exam;
+}).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service) =>
     service.GetReport(UserId(user), examId)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report.csv", (string examId, ClaimsPrincipal user, ExamService service) =>
     Results.File(ExamReportCsv.Create(service.GetReport(UserId(user), examId)), "text/csv; charset=utf-8", "sinav-raporu.csv"))
     .RequireAuthorization(ExamRoles.Instructor);
-api.MapPost("/exams/{examId}/sessions", (string examId, ClaimsPrincipal user, ExamService service) =>
-    service.StartSession(UserId(user), examId)).RequireAuthorization(ExamRoles.Student);
+api.MapPost("/exams/{examId}/sessions", (string examId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+{
+    var session = service.StartSession(UserId(user), examId);
+    live.Publish(session.ExamId);
+    return session;
+}).RequireAuthorization(ExamRoles.Student);
 
 var sessions = api.MapGroup("/sessions/{sessionId}");
 sessions.MapGet("", (string sessionId, ClaimsPrincipal user, ExamService service) =>
     service.GetSession(UserId(user), sessionId)).RequireAuthorization(ExamRoles.Student);
 sessions.MapPost("/answers", (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user, ExamService service) =>
     service.SaveAnswer(UserId(user), sessionId, request)).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/submit", (string sessionId, ClaimsPrincipal user, ExamService service) =>
-    service.SubmitSession(UserId(user), sessionId)).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/events", (string sessionId, RecordEventRequest request, ClaimsPrincipal user, ExamService service) =>
+sessions.MapPost("/submit", (string sessionId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
 {
-    service.RecordEvent(UserId(user), sessionId, request);
+    var session = service.SubmitSession(UserId(user), sessionId);
+    live.Publish(session.ExamId);
+    return session;
+}).RequireAuthorization(ExamRoles.Student);
+sessions.MapPost("/events", (string sessionId, RecordEventRequest request, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+{
+    if (service.RecordEvent(UserId(user), sessionId, request) is { } examId)
+    {
+        live.Publish(examId);
+    }
     return Results.NoContent();
 }).RequireAuthorization(ExamRoles.Student);
-sessions.MapPatch("/review", (string sessionId, ReviewRequest request, ClaimsPrincipal user, ExamService service) =>
+sessions.MapPost("/heartbeat", async (string sessionId, ClaimsPrincipal user, ExamSessionActivity activity,
+    ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    service.ReviewSession(UserId(user), sessionId, request);
+    var loginId = user.FindFirstValue("login_session");
+    if (loginId is null)
+    {
+        return Results.Unauthorized();
+    }
+    if (await activity.RecordAsync(UserId(user), loginId, sessionId, cancellation) is { } examId)
+    {
+        live.Publish(examId);
+    }
+    return Results.NoContent();
+}).RequireAuthorization(ExamRoles.Student).RequireRateLimiting("exam-heartbeat");
+sessions.MapPatch("/review", (string sessionId, ReviewRequest request, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live) =>
+{
+    if (service.ReviewSession(UserId(user), sessionId, request) is { } examId)
+    {
+        live.Publish(examId);
+    }
     return Results.NoContent();
 }).RequireAuthorization(ExamRoles.Instructor);
 

@@ -140,7 +140,8 @@ internal sealed record ExamReportView(
     double? StdDev,
     DistributionBucket[] Distribution,
     QuestionReport[] Questions,
-    AttemptReport[] Attempts);
+    AttemptReport[] Attempts,
+    DateTimeOffset? ResultsPublishedAt);
 
 internal sealed record DistributionBucket(string Label, int Count);
 

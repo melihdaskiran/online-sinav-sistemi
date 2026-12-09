@@ -1,6 +1,6 @@
 # Online Sınav Sistemi
 
-Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
+Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı ve sunucu olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
 
 ## Neler çalışıyor?
 
@@ -129,8 +129,17 @@ API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bit
 | Sınav sekmesinin gizlenmesi | 5 |
 | Tam ekrandan çıkış | 10 |
 | Bağlantının yeniden kurulması | 0 |
+| Aynı sınavda iki etkin giriş oturumu | 15 |
 
 Olaylar sunucunun zaman damgasıyla saklanır. Aynı olay kimliği ikinci kez sayılmaz. Tarayıcı çevrimdışıyken olay iletimi kesilebilir. Pencere yönetimi ve erişilebilirlik koşulları da sinyalleri etkileyebilir. Eğitmen olayları bağlamıyla değerlendirir. Notlandırma ve risk incelemesi birbirinden bağımsızdır.
+
+Öğrenci ekranı aktif sınavda düzenli bir etkinlik isteği gönderir. Sunucu aynı sınav oturumunda 30 saniye içinde farklı ve hâlâ geçerli iki giriş oturumundan etkinlik görürse en fazla bir olay kaydeder. Aynı hesaba ait ikinci tarayıcı veya cihaz bu sinyali üretebilir. Sunucu cihaz kimliği ya da konum bilgisi toplamaz. Olay değerlendirme içindir ve sınav puanını değiştirmez.
+
+### Canlı oturum izleme
+
+Eğitmen **Oturum inceleme** veya **Raporlar** ekranında kendi sınavını izleyebilir. SignalR bağlantısı uzun yoklama kullanır. Sunucu abonelikte ve her bildirimden önce eğitmenin geçerli girişini ve sınav sahipliğini denetler. Bildirim yalnızca güncelleme sinyalidir. Arayüz raporu yetkili HTTP uç noktasından yeniden alır.
+
+Bildirimler değişikliğin işlendiği API sürecinden gelir. Bağlantı koparsa görünür rapor 15 saniyede bir yenilenir. Canlı bağlantı açıkken yaklaşık dakikada bir yapılan ek sorgu, başka bir API sürecinden gelen değişiklikleri veya kendiliğinden süresi dolan oturumları yakalar.
 
 ### Raporlama
 
@@ -160,6 +169,8 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /exams/{id}/sessions` · `GET /sessions/{id}` | Öğrenci | Oturum başlat, sürdür veya getir |
 | `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kaydet |
 | `POST /sessions/{id}/submit` | Öğrenci | Sınavı teslim et |
+| `POST /sessions/{id}/heartbeat` | Öğrenci | Kendi aktif sınav oturumunun etkinliğini bildir |
+| `/api/live-exams` | Eğitmen | SignalR ile kendi sınavındaki değişikliklerin sinyalini al |
 | `POST /sessions/{id}/events` | Öğrenci | Tarayıcı olayı kaydet |
 | `GET /results` | Öğrenci | Kendi sonuçlarını listele |
 | `GET /exams/{id}/report` · `PATCH /sessions/{id}/review` | Eğitmen | Kendi sınavının raporunu gör ve oturum inceleme durumunu güncelle |
@@ -185,7 +196,7 @@ export SMOKE_ADMIN_PASSWORD
 SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 ~~~
 
-`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz.
+`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz. `SMOKE_LIVE=1`, SignalR oturumu kurar ve yalnızca sınav sahibinin bildirim alabileceğini de denetler.
 
 ### Soru seçimi simülasyonu
 
@@ -230,7 +241,7 @@ Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. 
 | --- | --- | --- |
 | P1 | Sabit ve adaptif seçim simülasyonunu gerçek pilot verisiyle karşılaştır. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
 | P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
-| P2 | SignalR ile canlı oturum akışını ve daha dar veritabanı işlem kapsamını geliştir. | k6 senaryolarında p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
+| P2 | Birden fazla API örneğinde ortak canlı bildirim ve daha dar veritabanı işlem kapsamı geliştir. | k6 senaryolarında p95 yanıt süresi ve hata oranını donanım ve veri seti bilgisiyle raporla. |
 
 İlk pilot için en yararlı gösterge, yeniden bağlanma ve yinelenen istek sonrasında her soruya tek geçerli yanıt kaldığını gösteren uçtan uca bir senaryodur. Kurumsal denemeden önce gerçek kullanıcı kimliği yönetimi, sonuç erişim politikası, veri saklama süresi ve erişilebilirlik denetimi tamamlanmalıdır.
 

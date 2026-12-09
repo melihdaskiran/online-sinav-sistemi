@@ -271,7 +271,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         return ToSessionView(session, SessionExam(state, session));
     });
 
-    public void RecordEvent(string studentId, string sessionId, RecordEventRequest request)
+    public string? RecordEvent(string studentId, string sessionId, RecordEventRequest request)
     {
         var eventId = RequireText(request.EventId, "Olay kimliği", 1, 100);
         var type = request.Type;
@@ -280,7 +280,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Geçerli bir olay türü gerekir.");
         }
 
-        store.Write((state, now) =>
+        return store.Write((state, now) =>
         {
             var session = FindOwnedSession(state, studentId, sessionId);
             var previous = session.Events.Find(item => item.Id == eventId);
@@ -291,12 +291,13 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             if (previous is null && session.Status == "active" && session.Events.Count < 250)
             {
                 session.Events.Add(new SecurityEvent(eventId, type, now));
+                return session.ExamId;
             }
-            return true;
+            return null;
         });
     }
 
-    public void ReviewSession(string instructorId, string sessionId, ReviewRequest request)
+    public string? ReviewSession(string instructorId, string sessionId, ReviewRequest request)
     {
         var status = request.Status;
         if (status is not ("pending" or "reviewed"))
@@ -304,13 +305,17 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             throw Invalid("Geçerli bir inceleme durumu gerekir.");
         }
 
-        store.Write((state, _) =>
+        return store.Write((state, _) =>
         {
             var session = state.Sessions.Find(session => session.Id == sessionId)
                 ?? throw NotFound("Sınav oturumu bulunamadı.");
             FindOwnedExam(state, instructorId, session.ExamId);
+            if (session.ReviewStatus == status)
+            {
+                return null;
+            }
             session.ReviewStatus = status;
-            return true;
+            return session.ExamId;
         });
     }
 

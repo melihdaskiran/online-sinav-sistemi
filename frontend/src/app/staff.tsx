@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import { Admin } from "./admin";
 import { Groups, studentEmailAddresses, type StudentGroup } from "./groups";
+import { useLiveExamReport } from "./live-exam";
 import { formatDate, useRequest, Panel, RequestFeedback, Table, MutationFeedback, type FormState } from "./staff-ui";
 
 type StaffProps = {
@@ -33,6 +34,12 @@ const eventLabels: Record<string, string> = {
   tab_hidden: "Sekme görünürlüğü kayboldu",
   fullscreen_exit: "Tam ekrandan çıkıldı",
   connection_restored: "Bağlantı yeniden kuruldu",
+  parallel_login: "İki etkin giriş oturumu",
+};
+const liveReportStatus = {
+  connecting: "Canlı güncellemeler bağlanıyor…",
+  live: "Canlı güncellemeler açık",
+  polling: "Canlı bağlantı kesildi. Rapor 15 saniyede bir yenilenir.",
 };
 const optionLetters = ["A", "B", "C", "D", "E", "F"];
 
@@ -64,6 +71,7 @@ type Exam = {
 };
 
 type ExamReport = {
+  resultsPublishedAt: string | null;
   attemptCount: number;
   completedCount: number;
   mean: number | null;
@@ -656,16 +664,24 @@ function RiskAttempts({ attempts, reload }: { attempts: Attempt[]; reload: () =>
 }
 
 function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
-  const report = useRequest<ExamReport>(`/exams/${encodeURIComponent(exam.id)}/report`);
-  const [resultsPublishedAt, setResultsPublishedAt] = useState(exam.resultsPublishedAt);
+  const report = useLiveExamReport<ExamReport>(exam.id);
+  const [publishedNow, setPublishedNow] = useState<string | null>(null);
   const [formState, setFormState] = useState<FormState>({});
+  const resultsPublishedAt = publishedNow ?? report.data?.resultsPublishedAt ?? exam.resultsPublishedAt;
+  const liveStatus = (
+    <div className="report-live-status">
+      <p role="status" className={`status-pill${report.status === "live" ? " status-open" : ""}`}>{liveReportStatus[report.status]}</p>
+      {report.data && report.error && <RequestFeedback error={report.error} reload={report.reload} />}
+    </div>
+  );
 
   async function publishResults() {
     setFormState({ pending: true });
     try {
       const updated = await api<Exam>(`/exams/${encodeURIComponent(exam.id)}/results-publication`, { method: "PATCH" });
-      setResultsPublishedAt(updated.resultsPublishedAt);
+      setPublishedNow(updated.resultsPublishedAt);
       setFormState({ success: "Sonuçlar öğrencilere yayımlandı." });
+      report.reload();
     } catch (error) {
       setFormState({ error: errorMessage(error) });
     }
@@ -673,21 +689,25 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
 
   if (risk) {
     return (
-      <Panel
-        title="Oturum olayları"
-        description="Sekme görünürlüğü kaybı 5, tam ekrandan çıkış 10 puan ekler. Bağlantı olayları 0 puandır."
-      >
-        {report.data
-          ? <RiskAttempts attempts={report.data.attempts} reload={report.reload} />
-          : <RequestFeedback {...report} />}
-      </Panel>
+      <>
+        {liveStatus}
+        <Panel
+          title="Oturum olayları"
+          description="Sekme görünürlüğü kaybı 5, tam ekrandan çıkış 10, iki etkin giriş oturumu 15 puan ekler. Bağlantı olayları puanı etkilemez. Risk puanı eğitmen incelemesine yardımcı olur."
+        >
+          {report.data
+            ? <RiskAttempts attempts={report.data.attempts} reload={report.reload} />
+            : <RequestFeedback {...report} />}
+        </Panel>
+      </>
     );
   }
 
-  if (!report.data) return <Panel title="Sınav istatistikleri"><RequestFeedback {...report} /></Panel>;
+  if (!report.data) return <>{liveStatus}<Panel title="Sınav istatistikleri"><RequestFeedback {...report} /></Panel></>;
 
   return (
     <>
+      {liveStatus}
       <div className="report-publication">
         <Panel title="Sonuç yayını">
           {resultsPublishedAt ? (

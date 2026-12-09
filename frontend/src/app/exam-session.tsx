@@ -77,6 +77,43 @@ export function ExamSession({ session, onSession, onLeave }: {
   }, [active]);
 
   useEffect(() => {
+    if (!active) return;
+    let pending: AbortController | undefined;
+    let requestTimeout: number | undefined;
+
+    async function sendHeartbeat() {
+      if (pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      requestTimeout = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        await api<void>(`${path}/heartbeat`, { method: "POST", signal: controller.signal });
+      } catch {
+        // Presence telemetry must not interrupt the exam.
+      } finally {
+        window.clearTimeout(requestTimeout);
+        pending = undefined;
+      }
+    }
+
+    function sendWhenVisible() {
+      if (document.visibilityState === "visible") void sendHeartbeat();
+    }
+
+    void sendHeartbeat();
+    const interval = window.setInterval(sendWhenVisible, 12_000);
+    document.addEventListener("visibilitychange", sendWhenVisible);
+    window.addEventListener("online", sendWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(requestTimeout);
+      document.removeEventListener("visibilitychange", sendWhenVisible);
+      window.removeEventListener("online", sendWhenVisible);
+      pending?.abort();
+    };
+  }, [active, path]);
+
+  useEffect(() => {
     if (!active || !localDeadlineReached || busy) return;
     let stopped = false;
     let timeout: number;

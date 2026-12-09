@@ -235,11 +235,12 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 }
 
 .report-export-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.report-live-status .status-pill { white-space: normal; }
 .report-print-title { display: none; }
 
 @media print {
   body:has(.report-print-content) { color: #000; background: #fff; }
-  body:has(.report-print-content) :is(.sidebar, .topbar, .skip-link, .report-selector, .report-publication, .report-export-actions) {
+  body:has(.report-print-content) :is(.sidebar, .topbar, .skip-link, .report-selector, .report-live-status, .report-publication, .report-export-actions) {
     display: none !important;
   }
   body:has(.report-print-content) :is(.dashboard-shell, .dashboard-body, .dashboard-main) {

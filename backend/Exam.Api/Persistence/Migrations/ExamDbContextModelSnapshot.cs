@@ -322,6 +322,12 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("LastActivityAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastActivityLoginId")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset>("QuestionOpenedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -344,7 +350,10 @@ namespace Exam.Api.Persistence.Migrations
                     b.HasIndex("ExamId", "StudentId")
                         .IsUnique();
 
-                    b.ToTable("exam_sessions", (string)null);
+                    b.ToTable("exam_sessions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_exam_sessions_activity_pair", "(\"LastActivityLoginId\" IS NULL) = (\"LastActivityAt\" IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Exam.Api.StudentGroup", b =>

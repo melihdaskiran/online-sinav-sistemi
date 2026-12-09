@@ -49,7 +49,7 @@ internal static class ExamStatistics
         };
 
         return new ExamReportView(sessions.Length, completed.Length, Round(mean), Round(Median(scores)),
-            Round(deviation), distribution, questions, attempts);
+            Round(deviation), distribution, questions, attempts, exam.ResultsPublishedAt);
     }
 
     private sealed record CompleteAttempt(Dictionary<string, bool> CorrectByQuestion, int CorrectCount);
@@ -103,6 +103,7 @@ internal static class ExamStatistics
     {
         "tab_hidden" => 5,
         "fullscreen_exit" => 10,
+        "parallel_login" => 15,
         _ => 0
     };
 }

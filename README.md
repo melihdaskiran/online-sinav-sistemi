@@ -7,7 +7,7 @@
 | Rol | Kullanım |
 | --- | --- |
 | Yönetici | Kullanıcı oluşturur, hesabı devre dışı bırakır veya etkinleştirir, parola kurtarma kodu üretir ve işlem geçmişini inceler. |
-| Eğitmen | Konu ve zorluk düzeyiyle çoktan seçmeli soru ekler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci grupları oluşturur, katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
+| Eğitmen | Dersleri ve konuları yönetir, soru bankasındaki soruları düzenler veya arşivler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci grupları oluşturur, katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
 | Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder ve yayımlanınca sonucunu görür. |
 
 Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Öğrenci teslimi onayladığında veya süre bittiğinde sonuç hesaplanır.
@@ -102,6 +102,14 @@ Giriş, parola doğrulamasından sonra ilgili kullanıcı satırını kilitleyer
 
 ## Sınav kuralları
 
+### Dersler, konular ve soru bankası
+
+Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konularını oluşturur veya yeniden adlandırır. Aynı konu adı farklı derslerde kullanılabilir. Sınav oluşturulurken arayüz ders ve konu adını birlikte gösterir ve kotayı konu kimliğiyle kaydeder.
+
+**Soru bankası** ekranından bir sorunun metni, şıkları, doğru cevabı, zorluğu ve konusu düzenlenebilir. Arşivlenen soru yeni sınavların havuzuna alınmaz. Geri yükleme soruyu yeni sınavlarda tekrar kullanılabilir hâle getirir. Sınav kaydedildiğinde soru metni, şıkları, doğru cevabı ve konu etiketi sınav kaydına kopyalanır. Soru bankasındaki sonraki değişiklikler daha önce kaydedilmiş taslakların, yayımlanmış sınavların ve geçmiş cevapların içeriğini değiştirmez.
+
+Şema geçişi mevcut soru kayıtlarını her eğitmenin kendi **Genel** dersinde konulara bağlar. Geçmiş sınav ve oturum verileri korunur. API istemcileri yeni sınav ve sorularda `topicId` gönderebilir. Eski istemcilerin gönderdiği `topic` metni eğitmenin **Genel** dersindeki konular için desteklenir.
+
 ### Atama, takvim ve sonuç yayını
 
 1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ve kullandığı öğrenci gruplarını seçer. API bu üyeleri birleştirir ve sınav başına 1–100 etkin öğrenci atar. Grup üyeliğinin sonraki değişiklikleri kaydedilmiş sınav atamasını etkilemez.
@@ -137,6 +145,19 @@ Olaylar sunucunun zaman damgasıyla saklanır. Aynı olay kimliği ikinci kez sa
 
 Öğrenci ekranı aktif sınavda düzenli bir etkinlik isteği gönderir. Sunucu aynı sınav oturumunda 30 saniye içinde farklı ve hâlâ geçerli iki giriş oturumundan etkinlik görürse en fazla bir olay kaydeder. Aynı hesaba ait ikinci tarayıcı veya cihaz bu sinyali üretebilir. Sunucu cihaz kimliği ya da konum bilgisi toplamaz. Olay değerlendirme içindir ve sınav puanını değiştirmez.
 
+#### Yanlış uyarı analizi
+
+Birim testi altı normal kullanım ve dört inceleme beklenen senaryoyu önceden etiketleyip uygulamanın rapor hesaplayıcısından geçirdi. Normal senaryolar arasında bağlantının geri gelmesi, erişilebilirlik aracıyla odak değişikliği, sistem bildirimi ve öğrencinin kendi cihazları arasında geçişi yer aldı.
+
+| Deneysel inceleme eşiği | Sekme gizleme ağırlığı | Normal senaryolarda uyarı | İnceleme beklenen senaryolarda uyarı |
+| ---: | ---: | ---: | ---: |
+| 15 | 5 | 3 / 6 | 4 / 4 |
+| 25 | 5 | 0 / 6 | 3 / 4 |
+| 40 | 5 | 0 / 6 | 1 / 4 |
+| 25 | 3 | 0 / 6 | 2 / 4 |
+
+Eşik veya ağırlık değiştiğinde hangi senaryoların gözden kaçtığı da değişiyor. Bu sayılar on sentetik senaryo için geçerlidir. Gerçek öğrenci pilotunda yanlış uyarı oranı ayrıca ölçülmelidir. Uygulama eğitmene puanı ve olayları gösterir. İnceleme eşiğini veya yaptırımı otomatik uygulamaz.
+
 ### Canlı oturum izleme
 
 Eğitmen **Oturum inceleme** veya **Raporlar** ekranında kendi sınavını izleyebilir. SignalR bağlantısı uzun yoklama kullanır. Sunucu abonelikte ve her bildirimden önce eğitmenin geçerli girişini ve sınav sahipliğini denetler. Bildirim yalnızca güncelleme sinyalidir. Arayüz raporu yetkili HTTP uç noktasından yeniden alır.
@@ -163,7 +184,10 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /auth/recover` | Kurtarma kodu | Tek kullanımlık kodla yeni parola ayarla |
 | `GET /audit` | Yönetici | Son hesap işlemlerini listele |
 | `GET /groups` · `POST /groups` · `PUT /groups/{id}/students` | Eğitmen | Kendi öğrenci gruplarını oluştur, listele veya üye listesini değiştir |
-| `GET /questions` · `POST /questions` | Eğitmen | Soru havuzunu gör ve soru ekle |
+| `GET /courses` · `POST /courses` · `PATCH /courses/{id}` | Eğitmen | Kendi derslerini listele, oluştur veya yeniden adlandır |
+| `POST /courses/{id}/topics` · `PATCH /courses/{id}/topics/{topicId}` | Eğitmen | Kendi dersine konu ekle veya konuyu yeniden adlandır |
+| `GET /questions` · `POST /questions` · `PUT /questions/{id}` | Eğitmen | Soru bankasını listele, soru ekle veya düzenle |
+| `PATCH /questions/{id}/archive` | Eğitmen | Soruyu arşivle veya geri yükle |
 | `GET /exams` | Yönetici, eğitmen ve öğrenci | Role göre sınavları listele |
 | `POST /exams` · `PATCH /exams/{id}/publication` | Eğitmen | Sınav oluştur veya yayın durumunu değiştir |
 | `PATCH /exams/{id}/access` | Eğitmen | Kendi taslağının öğrenci atamasını ve takvimini güncelle |
@@ -182,6 +206,7 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 
 ~~~bash
 dotnet build backend/Exam.Api
+dotnet test backend/Exam.Api.Tests --configuration Release --logger 'console;verbosity=detailed'
 npm --prefix frontend ci
 npm --prefix frontend run build
 dotnet list backend/Exam.Api package --vulnerable --include-transitive
@@ -199,6 +224,14 @@ SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 ~~~
 
 `SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz. `SMOKE_LIVE=1`, SignalR oturumu kurar ve yalnızca sınav sahibinin bildirim alabileceğini de denetler.
+
+[GitHub Actions doğrulaması](.github/workflows/verify.yml) her `main` gönderiminde ve çekme isteğinde birim testini, bağımlılık taramalarını, web derlemesini, PostgreSQL entegrasyonunu ve Chromium testlerini çalıştırır. Yerelde Chromium testini çalıştırmak için test PostgreSQL veritabanına bağlı API ve arayüzü başlatın. API’nin `ExamSecurity__PublicOrigin` ayarı arayüz adresiyle aynı olmalıdır. Testler kendi kullanıcı, soru ve sınav kayıtlarını API üzerinden oluşturur.
+
+~~~bash
+npm --prefix frontend exec -- playwright install chromium
+export TEST_ADMIN_EMAIL="$SMOKE_ADMIN_EMAIL" TEST_ADMIN_PASSWORD="$SMOKE_ADMIN_PASSWORD"
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:3077 npm --prefix frontend run test:e2e
+~~~
 
 ### Soru seçimi simülasyonu
 
@@ -248,7 +281,19 @@ Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayı
 | 100 | 0 / 100 | 100 / 100 | 14,99 sn | 1,31 sn | 1,31 sn | %0 |
 | 200 | 0 / 200 | 200 / 200 | 14,98 sn | 1,31 sn | 1,24 sn | %0 |
 
-Önceki sürümde aynı anda sınav başlatıldığında PostgreSQL bağlantı ve sorgu zaman aşımları görüldü. Güncellenmiş sürüm ölçülen 1.750 HTTP isteğinin tamamını başarıyla karşıladı. Tüm istekler için 500 ms p95 hedefi üç senaryoda da aşıldı. Toplu giriş kapasitesi için ayrıca `cold` ölçümü gerekir.
+Önceki sürümde aynı anda sınav başlatıldığında PostgreSQL bağlantı ve sorgu zaman aşımları görüldü. Güncellenmiş sürüm ölçülen 1.750 HTTP isteğinin tamamını başarıyla karşıladı. Tüm istekler için 500 ms p95 hedefi üç senaryoda da aşıldı.
+
+#### Güncel sürümde giriş dâhil Cloud ölçümü
+
+10 Aralık 2026 ölçümünde ders ve konu yönetimini içeren sürüm aynı Cloud kapasitesinde, PostgreSQL 17 ve k6 1.4.2 ile ölçüldü. Üç soruluk sınavlar, 250 ms düşünme süresi, 15 saniye istek zaman aşımı ve tek API örneği kullanıldı. Her senaryoda API temiz süreçten başladı ve tüm giriş istekleri aynı ağ kaynağından gönderildi. Her kullanıcı sayısı bir kez çalıştırıldı.
+
+| Eşzamanlı öğrenci | Tamamlanan sınav | Tüm istekler p95 | Giriş p95 | Cevap kaydı p95 | HTTP hata oranı |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 50 / 50 | 2,00 sn | 2,18 sn | 0,45 sn | %0 |
+| 100 | 100 / 100 | 2,81 sn | 3,81 sn | 1,04 sn | %0 |
+| 200 | 120 / 200 | 3,28 sn | 4,49 sn | 1,13 sn | %10 |
+
+200 kişilik senaryodaki 80 başarısız isteğin tamamı, tek kaynaktan dakikada 120 kimlik doğrulama isteği sınırının ürettiği HTTP 429 yanıtlarıydı. Giriş yapabilen 120 öğrencinin tamamı sınavı teslim etti. Hiçbir senaryoda HTTP 500 gözlenmedi. 500 ms p95 hedefi için özellikle giriş ve sınav başlatma sürelerinin iyileştirilmesi gerekiyor.
 
 Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
 
@@ -257,7 +302,7 @@ Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. 
 | Öncelik | Öneri | Doğrulama |
 | --- | --- | --- |
 | P1 | Sabit ve adaptif seçim simülasyonunu gerçek pilot verisiyle karşılaştır. | Seçilen hipotezleri ve gözlenen kısıtları örneklemle birlikte bitirme raporuna yaz. |
-| P1 | Risk olayları için ağırlık duyarlılığı analizi hazırla. Erişilebilirlik, arka plan sekmesi, bağlantı kopması ve aynı sınava birden fazla cihazdan bağlanma senaryolarını kapsa. | Normal davranışların ürettiği yanlış uyarıları ölç ve eşiği bu sonuçlarla değerlendir. |
+| P1 | Risk senaryolarını gerçek bir pilotta erişilebilirlik ve bağlantı koşullarıyla tekrarla. | Yanlış uyarıları ve inceleme beklenirken kaçan olayları ayrı say. |
 | P2 | Birden fazla API örneği arasında canlı bildirimleri paylaş ve toplu giriş kapasitesini ölç. | Farklı kaynaklardan eşzamanlı girişleri ve başka API örneğinde açık eğitmen ekranına ulaşan bildirimleri doğrula. |
 
 İlk pilot için en yararlı gösterge, yeniden bağlanma ve yinelenen istek sonrasında her soruya tek geçerli yanıt kaldığını gösteren uçtan uca bir senaryodur. Kurumsal denemeden önce gerçek kullanıcı kimliği yönetimi, sonuç erişim politikası, veri saklama süresi ve erişilebilirlik denetimi tamamlanmalıdır.

@@ -3,8 +3,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import { Admin } from "./admin";
+import { catalogTopics, type Course } from "./catalog";
+import { Courses } from "./courses";
 import { Groups, studentEmailAddresses, type StudentGroup } from "./groups";
 import { useLiveExamReport } from "./live-exam";
+import { Questions, type Question } from "./questions";
 import { formatDate, useRequest, Panel, RequestFeedback, Table, MutationFeedback, type FormState } from "./staff-ui";
 
 type StaffProps = {
@@ -26,7 +29,6 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-const difficultyLabels = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const modeLabels = { fixed: "Sabit", adaptive: "Adaptif" };
 const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu" };
 const availabilityLabels = { draft: "Taslak", upcoming: "Planlandı", open: "Katılıma açık", closed: "Kapandı" };
@@ -40,16 +42,6 @@ const liveReportStatus = {
   connecting: "Canlı güncellemeler bağlanıyor…",
   live: "Canlı güncellemeler açık",
   polling: "Canlı bağlantı kesildi. Rapor 15 saniyede bir yenilenir.",
-};
-const optionLetters = ["A", "B", "C", "D", "E", "F"];
-
-type Question = {
-  id: string;
-  prompt: string;
-  topic: string;
-  difficulty: keyof typeof difficultyLabels;
-  options: string[];
-  correctIndex: number;
 };
 
 type TopicQuota = { topic: string; count: number };
@@ -102,124 +94,6 @@ type Attempt = {
 
 function showNumber(value: number | null) {
   return value === null ? "—" : numberFormat.format(value);
-}
-
-function Questions() {
-  const questions = useRequest<Question[]>("/questions");
-  const [formState, setFormState] = useState<FormState>({});
-  const [optionCount, setOptionCount] = useState(4);
-  const [correctIndex, setCorrectIndex] = useState(0);
-
-  async function createQuestion(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-
-    setFormState({ pending: true });
-    try {
-      await api<Question>("/questions", {
-        method: "POST",
-        body: JSON.stringify({
-          prompt: String(fields.get("prompt")).trim(),
-          topic: String(fields.get("topic")).trim(),
-          difficulty: fields.get("difficulty"),
-          options: fields.getAll("options").map((option) => String(option).trim()),
-          correctIndex,
-        }),
-      });
-      form.reset();
-      setOptionCount(4);
-      setCorrectIndex(0);
-      questions.reload();
-      setFormState({ success: "Soru havuza eklendi." });
-    } catch (error) {
-      setFormState({ error: errorMessage(error) });
-    }
-  }
-
-  return (
-    <div className="section-grid">
-      <Panel title="Yeni soru" description="İki ila altı seçenek girin ve doğru cevabı işaretleyin.">
-        <form className="form-grid" onSubmit={createQuestion}>
-          <label className="field">
-            <span>Soru metni</span>
-            <textarea rows={3} name="prompt" minLength={3} maxLength={500} required />
-          </label>
-          <label className="field">
-            <span>Konu</span>
-            <input name="topic" list="question-topics" maxLength={80} required />
-            <datalist id="question-topics">
-              {[...new Set(questions.data?.map((question) => question.topic))].map((topic) => (
-                <option key={topic} value={topic} />
-              ))}
-            </datalist>
-          </label>
-          <label className="field">
-            <span>Zorluk</span>
-            <select name="difficulty" defaultValue="medium">
-              {Object.entries(difficultyLabels).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Seçenek sayısı</span>
-            <select value={optionCount} onChange={(event) => {
-              const count = Number(event.currentTarget.value);
-              setOptionCount(count);
-              if (correctIndex >= count) setCorrectIndex(0);
-            }}>
-              {[2, 3, 4, 5, 6].map((count) => <option key={count}>{count}</option>)}
-            </select>
-          </label>
-          {optionLetters.slice(0, optionCount).map((letter) => (
-            <label key={letter} className="field">
-              <span>{letter} seçeneği</span>
-              <input name="options" maxLength={200} required />
-            </label>
-          ))}
-          <label className="field">
-            <span>Doğru seçenek</span>
-            <select value={correctIndex} onChange={(event) => setCorrectIndex(Number(event.currentTarget.value))}>
-              {optionLetters.slice(0, optionCount).map((letter, index) => (
-                <option key={letter} value={index}>{letter}</option>
-              ))}
-            </select>
-          </label>
-          <MutationFeedback state={formState} />
-          <button className="button button-primary" type="submit" disabled={formState.pending}>
-            {formState.pending ? "Kaydediliyor…" : "Soruyu ekle"}
-          </button>
-        </form>
-      </Panel>
-      <Panel title="Soru bankası" description={questions.data ? `${questions.data.length} soru` : undefined}>
-        {questions.data ? (
-          questions.data.length ? (
-            <Table headings={["Soru", "Konu", "Zorluk"]}>
-              {questions.data.map((question) => (
-                <tr key={question.id}>
-                  <th scope="row">
-                    <details>
-                      <summary>{question.prompt}</summary>
-                      <ol type="A">
-                        {question.options.map((option, index) => (
-                          <li key={index}>
-                            {option}{index === question.correctIndex ? " (doğru)" : ""}
-                          </li>
-                        ))}
-                      </ol>
-                    </details>
-                  </th>
-                  <td>{question.topic}</td>
-                  <td><span className="status-pill">{difficultyLabels[question.difficulty]}</span></td>
-                </tr>
-              ))}
-            </Table>
-          ) : <p className="empty-state">Soru bankası boş.</p>
-        ) : <RequestFeedback {...questions} />}
-      </Panel>
-    </div>
-  );
 }
 
 const scheduleInputFormat = new Intl.DateTimeFormat("en-CA", {
@@ -292,12 +166,19 @@ function ExamAccessFields({ exam, groups, required = false }: { exam?: Exam; gro
   );
 }
 
-function ExamForm({ questions, groups, onCreated }: { questions: Question[]; groups: GroupOptions; onCreated: () => void }) {
-  const [quotas, setQuotas] = useState([{ id: 0, topic: "" }]);
+function ExamForm({ courses, questions, groups, onCreated }: {
+  courses: Course[];
+  questions: Question[];
+  groups: GroupOptions;
+  onCreated: () => void;
+}) {
+  const [quotas, setQuotas] = useState([{ id: 0, topicId: "" }]);
   const [formState, setFormState] = useState<FormState>({});
-  const topics = [...new Set(questions.map((question) => question.topic))].sort((first, second) =>
-    first.localeCompare(second, "tr"),
-  );
+  const questionCounts = new Map<string, number>();
+  for (const { topicId, archived } of questions) {
+    if (topicId && !archived) questionCounts.set(topicId, (questionCounts.get(topicId) ?? 0) + 1);
+  }
+  const topics = catalogTopics(courses).filter(({ id }) => questionCounts.has(id));
 
   async function createExam(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -313,8 +194,8 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
           title: String(fields.get("title")).trim(),
           mode: fields.get("mode"),
           durationMinutes: Number(fields.get("durationMinutes")),
-          topicQuotas: quotas.map(({ id, topic }) => ({
-            topic,
+          topicQuotas: quotas.map(({ id, topicId }) => ({
+            topicId,
             count: Number(fields.get(`quota-${id}`)),
           })),
           published,
@@ -322,7 +203,7 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
         }),
       });
       form.reset();
-      setQuotas([{ id: 0, topic: "" }]);
+      setQuotas([{ id: 0, topicId: "" }]);
       onCreated();
       setFormState({ success: "Sınav oluşturuldu." });
     } catch (error) {
@@ -330,7 +211,7 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
     }
   }
 
-  if (!topics.length) return <p className="empty-state">Bir sınav oluşturmak için soru bankasına soru ekleyin.</p>;
+  if (!topics.length) return <p className="empty-state">Bir sınav oluşturmak için soru bankasında en az bir etkin soru olmalı.</p>;
 
   return (
     <form className="form-grid" onSubmit={createExam}>
@@ -350,8 +231,8 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
         <span>Süre (dakika)</span>
         <input name="durationMinutes" type="number" min={1} max={180} defaultValue={15} required />
       </label>
-      {quotas.map(({ id, topic }, index) => {
-        const availableQuestions = questions.filter((question) => question.topic === topic).length;
+      {quotas.map(({ id, topicId }, index) => {
+        const availableQuestions = questionCounts.get(topicId);
         return (
           <fieldset key={id} className="form-grid">
             <legend>Konu {index + 1}</legend>
@@ -359,24 +240,24 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
               <span>Konu seçimi</span>
               <select
                 required
-                value={topic}
+                value={topicId}
                 onChange={(event) => {
                   const nextTopic = event.currentTarget.value;
                   setQuotas((current) => current.map((quota) =>
-                    quota.id === id ? { id, topic: nextTopic } : quota,
+                    quota.id === id ? { id, topicId: nextTopic } : quota,
                   ));
                 }}
               >
                 <option value="">Konu seçin</option>
                 {topics
-                  .filter((item) => !quotas.some((quota) => quota.id !== id && quota.topic === item))
-                  .map((item) => <option key={item} value={item}>{item}</option>)}
+                  .filter((item) => !quotas.some((quota) => quota.id !== id && quota.topicId === item.id))
+                  .map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
             <label className="field">
               <span>Soru sayısı{availableQuestions ? ` / ${availableQuestions} mevcut` : ""}</span>
               <input
-                key={topic}
+                key={topicId}
                 name={`quota-${id}`}
                 type="number"
                 min={1}
@@ -403,7 +284,7 @@ function ExamForm({ questions, groups, onCreated }: { questions: Question[]; gro
           type="button"
           onClick={() => setQuotas((current) => [
             ...current,
-            { id: Math.max(...current.map((quota) => quota.id)) + 1, topic: "" },
+            { id: Math.max(...current.map((quota) => quota.id)) + 1, topicId: "" },
           ])}
         >
           Konu ekle
@@ -453,6 +334,7 @@ function EditExamAccess({ exam, groups, onSaved, onCancel }: { exam: Exam; group
 function Exams() {
   const exams = useRequest<Exam[]>("/exams");
   const questions = useRequest<Question[]>("/questions");
+  const courses = useRequest<Course[]>("/courses");
   const groups = useRequest<StudentGroup[]>("/groups");
   const [formState, setFormState] = useState<FormState>({});
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
@@ -475,9 +357,9 @@ function Exams() {
   return (
     <div className="section-grid">
       <Panel title="Yeni sınav" description="Sınavı hazırlayın ve öğrenci atayın. Katılım bilgilerini daha sonra girmek için taslak oluşturun.">
-        {questions.data
-          ? <ExamForm questions={questions.data} groups={groups} onCreated={exams.reload} />
-          : <RequestFeedback {...questions} />}
+        {questions.data && courses.data
+          ? <ExamForm courses={courses.data} questions={questions.data} groups={groups} onCreated={exams.reload} />
+          : <RequestFeedback {...(questions.data ? courses : questions)} />}
       </Panel>
       <div className="form-grid">
         {editingExam && (
@@ -773,6 +655,7 @@ function Reports({ risk }: { risk: boolean }) {
 export function Staff({ role, section, currentUserId }: StaffProps) {
   if (role === "admin") return <Admin section={section} currentUserId={currentUserId} />;
   if (section === "exams") return <Exams />;
+  if (section === "courses") return <Courses />;
   if (section === "groups") return <Groups />;
   if (section === "reports" || section === "risk") {
     return <Reports risk={section === "risk"} />;

@@ -1,0 +1,96 @@
+name: Doğrulama
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      BACKEND_URL: http://127.0.0.1:5077
+      PLAYWRIGHT_BASE_URL: http://127.0.0.1:3077
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: exam_ci
+          POSTGRES_USER: exam
+          POSTGRES_PASSWORD: isolated-ci-database
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U exam -d exam_ci"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: .NET birim testleri ve bağımlılık taraması
+        run: |
+          dotnet restore backend/Exam.Api.Tests -p:NuGetAuditMode=all -warnaserror:NU1901,NU1902,NU1903,NU1904
+          dotnet test backend/Exam.Api.Tests --configuration Release --no-restore
+      - name: Web derlemesi ve bağımlılık taraması
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: PostgreSQL entegrasyonu ve Chromium akışları
+        env:
+          ConnectionStrings__ExamDatabase: Host=127.0.0.1;Port=55432;Database=exam_ci;Username=exam;Password=isolated-ci-database
+          ExamSecurity__AllowInsecureHttp: 'true'
+          SMOKE_PEER_URL: http://127.0.0.1:5078
+        run: |
+          export ExamSecurity__PublicOrigin="$PLAYWRIGHT_BASE_URL"
+          export ExamSecurity__DataProtectionKeyPath="$(mktemp -d)"
+          export ExamBootstrap__Email=ci-admin@exam-test.invalid
+          export ExamBootstrap__Name='Test Yöneticisi'
+          export ExamBootstrap__Password="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$ExamBootstrap__Password"
+          export TEST_ADMIN_EMAIL="$ExamBootstrap__Email" TEST_ADMIN_PASSWORD="$ExamBootstrap__Password"
+          export SMOKE_ADMIN_EMAIL="$TEST_ADMIN_EMAIL" SMOKE_ADMIN_PASSWORD="$TEST_ADMIN_PASSWORD"
+          exam_logs=$(mktemp -d)
+          (
+            cd backend/Exam.Api
+            ASPNETCORE_URLS="$BACKEND_URL" exec dotnet bin/Release/net10.0/Exam.Api.dll
+          ) > "$exam_logs/api.log" 2>&1 &
+          exam_api_pid=$!
+          (
+            cd backend/Exam.Api
+            ASPNETCORE_URLS="$SMOKE_PEER_URL" exec dotnet bin/Release/net10.0/Exam.Api.dll
+          ) > "$exam_logs/peer.log" 2>&1 &
+          exam_peer_pid=$!
+          (
+            cd frontend
+            exec ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3077
+          ) > "$exam_logs/web.log" 2>&1 &
+          exam_web_pid=$!
+          exam_cleanup() {
+            exam_exit=$?
+            if [ "$exam_exit" -ne 0 ]; then tail -80 "$exam_logs"/*.log; fi
+            kill "$exam_api_pid" "$exam_peer_pid" "$exam_web_pid" 2>/dev/null || true
+          }
+          trap exam_cleanup EXIT
+          curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 1 "$PLAYWRIGHT_BASE_URL/api/health"
+          curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 1 "$SMOKE_PEER_URL/api/health"
+          SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 SMOKE_LIVE=1 node scripts/smoke.mjs "$BACKEND_URL"
+          npm --prefix frontend run test:e2e

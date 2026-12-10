@@ -24,6 +24,8 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
     public DbSet<PasswordRecovery> PasswordRecoveries => Set<PasswordRecovery>();
     public DbSet<AccountAuditEntry> AccountAuditEntries => Set<AccountAuditEntry>();
     public DbSet<StudentGroup> StudentGroups => Set<StudentGroup>();
+    public DbSet<Course> Courses => Set<Course>();
+    public DbSet<CourseTopic> CourseTopics => Set<CourseTopic>();
     public DbSet<Question> Questions => Set<Question>();
     public DbSet<ExamDefinition> Exams => Set<ExamDefinition>();
     public DbSet<SessionRecord> Sessions => Set<SessionRecord>();
@@ -79,11 +81,30 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<Course>(course =>
+        {
+            course.ToTable("courses");
+            course.HasIndex(item => new { item.InstructorId, item.NormalizedName }).IsUnique();
+            course.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            course.HasMany(item => item.Topics).WithOne().HasForeignKey(item => item.CourseId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CourseTopic>(topic =>
+        {
+            topic.ToTable("course_topics");
+            topic.HasIndex(item => new { item.CourseId, item.NormalizedName }).IsUnique();
+        });
+
         modelBuilder.Entity<Question>(question =>
         {
             question.ToTable("questions");
             question.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
                 .OnDelete(DeleteBehavior.Restrict);
+            question.HasOne<CourseTopic>().WithMany().HasForeignKey(item => item.TopicId)
+                .OnDelete(DeleteBehavior.Restrict);
+            question.Property(item => item.Archived).HasDefaultValue(false);
         });
 
         modelBuilder.Entity<ExamDefinition>(exam =>
@@ -171,7 +192,8 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
     private static bool SameQuestion(Question first, Question second) =>
         first == second || first.Id == second.Id && first.InstructorId == second.InstructorId &&
         first.Prompt == second.Prompt && first.Topic == second.Topic && first.Difficulty == second.Difficulty &&
-        first.CorrectIndex == second.CorrectIndex && first.Options.SequenceEqual(second.Options);
+        first.CorrectIndex == second.CorrectIndex && first.Options.SequenceEqual(second.Options) &&
+        first.TopicId == second.TopicId && first.Archived == second.Archived;
 
     private static Question[] SnapshotQuestionPool(Question[] questions) =>
         questions.Select(question => question with { Options = question.Options.ToArray() }).ToArray();

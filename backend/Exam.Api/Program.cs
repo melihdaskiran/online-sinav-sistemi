@@ -50,6 +50,7 @@ builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql
 builder.Services.AddSingleton<ExamTransactionGate>();
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
+builder.Services.AddSingleton<CatalogService>();
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddHostedService<ExpiredLoginCleanup>();
 builder.Services.AddSingleton<AccountManagement>();
@@ -236,15 +237,34 @@ groups.MapPost("", async (ClaimsPrincipal instructor, CreateStudentGroupRequest 
 groups.MapPut("/{groupId}/students", (string groupId, ClaimsPrincipal instructor, ReplaceGroupStudentsRequest request, StudentGroups service, CancellationToken cancellation) =>
     service.ReplaceStudentsAsync(UserId(instructor), groupId, request, cancellation));
 
+var courses = api.MapGroup("/courses").RequireAuthorization(ExamRoles.Instructor);
+courses.MapGet("", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.ListCoursesAsync(UserId(user), cancellation));
+courses.MapPost("", async (CatalogNameRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    Results.Json(await catalog.SaveCourseAsync(UserId(user), null, request, cancellation), statusCode: 201));
+courses.MapPatch("/{courseId}", (string courseId, CatalogNameRequest request, ClaimsPrincipal user,
+    CatalogService catalog, CancellationToken cancellation) => catalog.SaveCourseAsync(UserId(user), courseId, request, cancellation));
+courses.MapPost("/{courseId}/topics", async (string courseId, CatalogNameRequest request, ClaimsPrincipal user,
+    CatalogService catalog, CancellationToken cancellation) =>
+    Results.Json(await catalog.SaveTopicAsync(UserId(user), courseId, null, request, cancellation), statusCode: 201));
+courses.MapPatch("/{courseId}/topics/{topicId}", (string courseId, string topicId, CatalogNameRequest request,
+    ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.SaveTopicAsync(UserId(user), courseId, topicId, request, cancellation));
+
 var questions = api.MapGroup("/questions").RequireAuthorization(ExamRoles.Instructor);
-questions.MapGet("", (ClaimsPrincipal user, ExamService service) => service.ListQuestions(UserId(user)));
-questions.MapPost("", (CreateQuestionRequest request, ClaimsPrincipal user, ExamService service) =>
-    service.CreateQuestion(UserId(user), request));
+questions.MapGet("", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.ListQuestionsAsync(UserId(user), cancellation));
+questions.MapPost("", (CreateQuestionRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.SaveQuestionAsync(UserId(user), null, request, cancellation));
+questions.MapPut("/{questionId}", (string questionId, CreateQuestionRequest request, ClaimsPrincipal user,
+    CatalogService catalog, CancellationToken cancellation) => catalog.SaveQuestionAsync(UserId(user), questionId, request, cancellation));
+questions.MapPatch("/{questionId}/archive", (string questionId, QuestionArchiveRequest request, ClaimsPrincipal user,
+    CatalogService catalog, CancellationToken cancellation) => catalog.ArchiveQuestionAsync(UserId(user), questionId, request, cancellation));
 
 api.MapGet("/exams", (ClaimsPrincipal user, ExamService service) =>
     service.ListExams(UserId(user), user.FindFirstValue(ClaimTypes.Role)!)).RequireAuthorization();
-api.MapPost("/exams", (CreateExamRequest request, ClaimsPrincipal user, ExamService service) =>
-    service.CreateExam(UserId(user), request)).RequireAuthorization(ExamRoles.Instructor);
+api.MapPost("/exams", (CreateExamRequest request, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.CreateExamAsync(UserId(user), request, cancellation)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPatch("/exams/{examId}/publication", (string examId, PublicationRequest request, ClaimsPrincipal user, ExamService service) =>
     service.SetPublication(UserId(user), examId, request)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPatch("/exams/{examId}/access", (string examId, ExamAccessRequest request, ClaimsPrincipal user, ExamService service) =>

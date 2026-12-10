@@ -81,6 +81,56 @@ namespace Exam.Api.Persistence.Migrations
                     b.ToTable("student_answers", (string)null);
                 });
 
+            modelBuilder.Entity("Exam.Api.Course", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("InstructorId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstructorId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("courses", (string)null);
+                });
+
+            modelBuilder.Entity("Exam.Api.CourseTopic", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CourseId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CourseId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("course_topics", (string)null);
+                });
+
             modelBuilder.Entity("Exam.Api.EventRecord", b =>
                 {
                     b.Property<string>("SessionId")
@@ -256,6 +306,11 @@ namespace Exam.Api.Persistence.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<bool>("Archived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("CorrectIndex")
                         .HasColumnType("integer");
 
@@ -279,9 +334,14 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("TopicId")
+                        .HasColumnType("text");
+
                     b.HasKey("Id");
 
                     b.HasIndex("InstructorId");
+
+                    b.HasIndex("TopicId");
 
                     b.ToTable("questions", (string)null);
                 });
@@ -425,6 +485,24 @@ namespace Exam.Api.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Exam.Api.Course", b =>
+                {
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("InstructorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Exam.Api.CourseTopic", b =>
+                {
+                    b.HasOne("Exam.Api.Course", null)
+                        .WithMany("Topics")
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Exam.Api.EventRecord", b =>
                 {
                     b.HasOne("Exam.Api.SessionRecord", null)
@@ -483,6 +561,11 @@ namespace Exam.Api.Persistence.Migrations
                         .HasForeignKey("InstructorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Exam.Api.CourseTopic", null)
+                        .WithMany()
+                        .HasForeignKey("TopicId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Exam.Api.SessionQuestionRecord", b =>
@@ -537,6 +620,11 @@ namespace Exam.Api.Persistence.Migrations
                         .HasForeignKey("StudentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Exam.Api.Course", b =>
+                {
+                    b.Navigation("Topics");
                 });
 
             modelBuilder.Entity("Exam.Api.ExamDefinition", b =>

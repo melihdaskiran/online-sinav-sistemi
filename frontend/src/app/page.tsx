@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  ArrowLeft, ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, History, LayoutDashboard,
+  ArrowLeft, ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, History, LayoutDashboard, Library,
   LogOut, Shield, Users, UserRound, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
@@ -27,6 +27,7 @@ const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]
   ],
   instructor: [
     { id: "exams", label: "Sınavlar", icon: ClipboardList },
+    { id: "courses", label: "Dersler ve konular", icon: Library },
     { id: "questions", label: "Soru bankası", icon: BookOpen },
     { id: "groups", label: "Öğrenci grupları", icon: UsersRound },
     { id: "reports", label: "Raporlar", icon: BarChart3 },

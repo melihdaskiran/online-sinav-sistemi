@@ -1,45 +1,7 @@
 namespace Exam.Api;
 
-internal sealed class ExamService(IExamStore store, TimeProvider clock)
+internal sealed class ExamService(IExamStore store, CatalogService catalog, TimeProvider clock)
 {
-    public QuestionView[] ListQuestions(string instructorId) => store.Read(state =>
-    {
-        RequireActiveUser(state, instructorId, ExamRoles.Instructor);
-        return state.Questions.Where(question => question.InstructorId == instructorId)
-            .Select(ToQuestionView).ToArray();
-    });
-
-    public QuestionView CreateQuestion(string instructorId, CreateQuestionRequest request)
-    {
-        var prompt = RequireText(request.Prompt, "Soru metni", 3, 500);
-        var topic = RequireText(request.Topic, "Konu", 1, 80);
-        var difficulty = request.Difficulty;
-        if (difficulty is not ("easy" or "medium" or "hard"))
-        {
-            throw Invalid("Geçerli bir zorluk düzeyi seçin.");
-        }
-        if (request.Options is not { Length: >= 2 and <= 6 } choices ||
-            request.CorrectIndex is not int correctIndex || correctIndex < 0 || correctIndex >= choices.Length)
-        {
-            throw Invalid("2–6 seçenek ve geçerli bir doğru cevap gerekir.");
-        }
-        var options = choices.Select(choice => RequireText(choice, "Seçenek", 1, 200)).ToArray();
-        if (options.Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Length)
-        {
-            throw Invalid("Cevap seçenekleri farklı olmalıdır.");
-        }
-
-        return store.Write((state, _) =>
-        {
-            RequireActiveUser(state, instructorId, ExamRoles.Instructor);
-            var matchingTopic = state.Questions.Find(question => question.InstructorId == instructorId
-                && SameTopic(question.Topic, topic))?.Topic ?? topic;
-            var question = new Question(NewId(), instructorId, prompt, matchingTopic, difficulty, options, correctIndex);
-            state.Questions.Add(question);
-            return ToQuestionView(question);
-        });
-    }
-
     public ExamView[] ListExams(string userId, string role) => store.Read(state =>
     {
         RequireActiveUser(state, userId, role);
@@ -66,7 +28,7 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             .ToArray();
     });
 
-    public ExamView CreateExam(string instructorId, CreateExamRequest request)
+    public async Task<ExamView> CreateExamAsync(string instructorId, CreateExamRequest request, CancellationToken cancellation)
     {
         var title = RequireText(request.Title, "Sınav adı", 3, 120);
         var mode = request.Mode;
@@ -84,31 +46,42 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             {
                 throw Invalid("Her konu için 1–30 soru belirleyin.");
             }
-            return new TopicQuota(RequireText(quota.Topic, "Konu", 1, 80), quota.Count);
+            return quota.TopicId is null
+                ? new TopicQuotaRequest(CatalogService.RequireLegacyTopicName(quota.Topic), quota.Count, null)
+                : new TopicQuotaRequest(null, quota.Count, RequireText(quota.TopicId, "Konu kimliği", 1, 100));
         }).ToArray();
-        if (validatedQuotas.Select(quota => quota.Topic).Distinct(StringComparer.OrdinalIgnoreCase).Count() != quotas.Length
-            || validatedQuotas.Sum(quota => quota.Count) > 60)
+        if (validatedQuotas.Sum(quota => quota.Count) > 60)
         {
             throw Invalid("Konuları birer kez ekleyin ve en fazla 60 soru seçin.");
         }
 
         var hasAccess = request.Published || request.OpensAt.HasValue || request.ClosesAt.HasValue || request.StudentEmails is not null || request.GroupIds is not null;
         var access = hasAccess ? ValidateAccess(request.OpensAt, request.ClosesAt) : null;
+        var legacyNames = validatedQuotas.Where(quota => quota.Topic is not null).Select(quota => quota.Topic!)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var normalizedNames = await catalog.NormalizeLegacyTopicsAsync(legacyNames, cancellation);
 
         return store.Write((state, now) =>
         {
             RequireActiveUser(state, instructorId, ExamRoles.Instructor);
-            var questionPool = state.Questions.Where(question => question.InstructorId == instructorId
-                && validatedQuotas.Any(quota => SameTopic(question.Topic, quota.Topic))).ToArray();
-            foreach (var quota in validatedQuotas)
+            var resolvedQuotas = ResolveQuotas(state.Courses, instructorId, validatedQuotas, normalizedNames);
+            var activeQuestions = state.Questions.Where(question => question.InstructorId == instructorId && !question.Archived)
+                .ToLookup(question => question.TopicId);
+            var questionPool = new List<Question>();
+            foreach (var quota in resolvedQuotas)
             {
-                if (questionPool.Count(question => SameTopic(question.Topic, quota.Topic)) < quota.Count)
+                var candidates = activeQuestions[quota.TopicId].ToArray();
+                if (candidates.Length < quota.Count)
                 {
                     throw Invalid($"“{quota.Topic}” konusunda yeterli soru yok.");
                 }
+                questionPool.AddRange(candidates.Select(question => question with
+                {
+                    Topic = quota.Topic, Options = question.Options.ToArray()
+                }));
             }
             var exam = new ExamDefinition(NewId(), instructorId, title, mode, request.DurationMinutes.Value,
-                validatedQuotas, questionPool);
+                resolvedQuotas, questionPool.ToArray());
             if (access is not null)
             {
                 ApplyAccess(exam, access, StudentGroups.ResolveMembers(state, instructorId, request.GroupIds, request.StudentEmails));
@@ -120,7 +93,30 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
             }
             state.Exams.Add(exam);
             return StaffView(state, exam, now);
-        });
+        }, courseCatalogInstructorId: instructorId);
+    }
+
+    private static TopicQuota[] ResolveQuotas(List<Course> courses, string instructorId,
+        TopicQuotaRequest[] requested, Dictionary<string, string> normalizedNames)
+    {
+        var topicsById = courses.SelectMany(course => course.Topics).ToDictionary(topic => topic.Id);
+        var defaultTopics = courses.Find(course => course.Id == CatalogService.DefaultCourseId(instructorId))?.Topics ?? [];
+        var included = new HashSet<string>(StringComparer.Ordinal);
+        return requested.Select(quota =>
+        {
+            var topic = quota.TopicId is { } id ? topicsById.GetValueOrDefault(id) :
+                defaultTopics.Find(candidate => candidate.NormalizedName == normalizedNames[quota.Topic!]);
+            if (topic is null)
+            {
+                throw quota.TopicId is not null ? NotFound("Konu bulunamadı.") :
+                    Invalid($"“{quota.Topic}” konusunda yeterli soru yok.");
+            }
+            if (!included.Add(topic.Id))
+            {
+                throw Invalid("Konuları birer kez ekleyin ve en fazla 60 soru seçin.");
+            }
+            return new TopicQuota(topic.Name, quota.Count, topic.Id);
+        }).ToArray();
     }
 
     public ExamView SetAccess(string instructorId, string examId, ExamAccessRequest request) => store.Write((state, now) =>
@@ -365,9 +361,10 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
         // Cycle through the remaining topic quotas, so an early finish still samples different topics.
         var topic = Enumerable.Range(0, exam.TopicQuotas.Max(quota => quota.Count))
             .SelectMany(round => exam.TopicQuotas.Where(quota => quota.Count > round))
-            .ElementAt(session.SelectedQuestionIds.Count).Topic;
+            .ElementAt(session.SelectedQuestionIds.Count);
         var candidates = exam.QuestionPool.Where(question =>
-            SameTopic(question.Topic, topic) && !session.SelectedQuestionIds.Contains(question.Id));
+            (topic.TopicId is { } topicId ? question.TopicId == topicId : SameTopic(question.Topic, topic.Topic)) &&
+            !session.SelectedQuestionIds.Contains(question.Id));
         var preferredLevel = 1;
         if (exam.Mode == "adaptive" && session.Answers.LastOrDefault() is { } lastAnswer)
         {
@@ -429,9 +426,6 @@ internal sealed class ExamService(IExamStore store, TimeProvider clock)
 
     private static ExamDefinition SessionExam(ExamState state, ExamSession session) =>
         state.Exams.Single(exam => exam.Id == session.ExamId);
-
-    private static QuestionView ToQuestionView(Question question) => new(
-        question.Id, question.Prompt, question.Topic, question.Difficulty, question.Options, question.CorrectIndex);
 
     private sealed record ValidatedAccess(DateTimeOffset OpensAt, DateTimeOffset ClosesAt);
 

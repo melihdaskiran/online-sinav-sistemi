@@ -74,7 +74,7 @@ internal sealed class PostgresExamStore : IExamStore
         return state;
     }
 
-    public TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change)
+    public TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change, string? courseCatalogInstructorId = null)
     {
         using var lease = transactionGate.Enter();
         using var db = factory.CreateDbContext();
@@ -82,7 +82,7 @@ internal sealed class PostgresExamStore : IExamStore
         db.Database.ExecuteSqlRaw(TransactionLock);
 
         var now = UtcNow();
-        var (state, sessionRecords) = Load(db);
+        var (state, sessionRecords) = Load(db, courseCatalogInstructorId);
         SessionExpiry.Complete(state, now);
         var result = change(state, now);
         TrackChanges(db, state, sessionRecords);
@@ -139,13 +139,15 @@ internal sealed class PostgresExamStore : IExamStore
         return new DateTimeOffset(ticks - ticks % 10, TimeSpan.Zero);
     }
 
-    private static (ExamState State, Dictionary<string, SessionRecord> Records) Load(ExamDbContext db)
+    private static (ExamState State, Dictionary<string, SessionRecord> Records) Load(ExamDbContext db, string? courseCatalogInstructorId = null)
     {
         var sessions = SessionDetails(db.Sessions).ToDictionary(session => session.Id);
         var state = new ExamState
         {
             Users = db.Users.OrderBy(user => user.Id).ToList(),
             Groups = db.StudentGroups.Include(group => group.Members).OrderBy(group => group.Id).ToList(),
+            Courses = courseCatalogInstructorId is null ? [] : db.Courses.Where(course => course.InstructorId == courseCatalogInstructorId)
+                .Include(course => course.Topics).ToList(),
             Questions = db.Questions.OrderBy(question => question.Id).ToList(),
             Exams = db.Exams.Include(exam => exam.Assignments).OrderBy(exam => exam.Id).ToList(),
             Sessions = sessions.Values.Select(session => session.ToSession()).ToList()

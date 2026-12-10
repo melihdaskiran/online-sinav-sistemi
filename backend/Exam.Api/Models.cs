@@ -14,6 +14,7 @@ internal sealed class ExamState
     public List<ExamDefinition> Exams { get; init; } = [];
     public List<ExamSession> Sessions { get; init; } = [];
     public List<StudentGroup> Groups { get; init; } = [];
+    public List<Course> Courses { get; init; } = [];
 }
 
 internal sealed record ExamUser(
@@ -33,9 +34,13 @@ internal sealed record Question(
     string Topic,
     string Difficulty,
     string[] Options,
-    int CorrectIndex);
+    int CorrectIndex)
+{
+    public string? TopicId { get; set; }
+    public bool Archived { get; set; }
+}
 
-internal sealed record TopicQuota(string Topic, int Count);
+internal sealed record TopicQuota(string Topic, int Count, string? TopicId = null);
 
 internal sealed record ExamDefinition(
     string Id,
@@ -88,7 +93,9 @@ internal sealed record QuestionView(
     string Topic,
     string Difficulty,
     string[] Options,
-    int CorrectIndex);
+    int CorrectIndex,
+    string? TopicId = null,
+    bool Archived = false);
 
 internal sealed record CurrentQuestionView(string Id, string Prompt, string Topic, string[] Options);
 
@@ -164,9 +171,10 @@ internal sealed record AttemptReport(
     SecurityEvent[] Events);
 
 internal sealed record LoginRequest(string? Email, string? Password);
-internal sealed record CreateQuestionRequest(string? Prompt, string? Topic, string? Difficulty, string?[]? Options, int? CorrectIndex);
+internal sealed record CreateQuestionRequest(
+    string? Prompt, string? Topic, string? Difficulty, string?[]? Options, int? CorrectIndex, string? TopicId = null);
 internal sealed record CreateExamRequest(
-    string? Title, string? Mode, int? DurationMinutes, TopicQuota?[]? TopicQuotas, bool Published,
+    string? Title, string? Mode, int? DurationMinutes, TopicQuotaRequest?[]? TopicQuotas, bool Published,
     DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record PublicationRequest(bool? Published);

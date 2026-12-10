@@ -237,6 +237,66 @@ async function resultFor(actor, session) {
   return results.find(({ sessionId }) => sessionId === session.id);
 }
 
+await step('Ders sahipliği, aynı adlı konular ve geçmiş sınavın soru kopyası korunuyor', async () => {
+  const addCourse = (name, actor = instructor) => actor('POST', '/api/courses', { body: { name }, status: 201 });
+  const addTopic = (course, name, actor = instructor) => actor('POST', `/api/courses/${course.id}/topics`, { body: { name }, status: 201 });
+  const first = await addCourse('Algoritmalar');
+  const second = await addCourse('Veri yapıları');
+  const foreign = await addCourse('Algoritmalar', otherInstructor);
+  const topicA = await addTopic(first, 'Ağaçlar');
+  const topicB = await addTopic(second, 'Ağaçlar');
+  const foreignTopic = await addTopic(foreign, 'Ağaçlar', otherInstructor);
+  assert.notEqual(topicA.id, topicB.id);
+  const courses = await instructor('GET', '/api/courses');
+  assert.ok(courses.some(course => course.id === first.id && course.topics.some(topic => topic.id === topicA.id)));
+  assert.ok(courses.some(course => course.name === 'Genel' && course.topics.some(topic => topic.name === topics[0])));
+  assert.ok(courses.every(course => course.id !== foreign.id));
+  await student('GET', '/api/courses', { status: 403 });
+  await otherInstructor('PATCH', `/api/courses/${first.id}/topics/${topicA.id}`, { body: { name: 'Yetkisiz' }, status: 404 });
+
+  const original = { prompt: 'İlk sürümde hangi cevap doğru?', topicId: topicA.id, difficulty: 'easy',
+    options: ['Eski doğru', 'Eski yanlış'], correctIndex: 0 };
+  const bankQuestion = await instructor('POST', '/api/questions', { body: original });
+  const questionB = await instructor('POST', '/api/questions', {
+    body: { ...original, topicId: topicB.id, prompt: 'İkinci dersteki farklı soru?' },
+  });
+  await instructor('POST', '/api/questions', { body: { ...original, topicId: foreignTopic.id }, status: 404 });
+  const questionPath = `/api/questions/${bankQuestion.id}`;
+  await otherInstructor('PUT', questionPath, { body: { ...original, topicId: foreignTopic.id }, status: 404 });
+  await otherInstructor('PATCH', `${questionPath}/archive`, { body: { archived: true }, status: 404 });
+
+  const examBody = { ...examRequest('fixed'), topicQuotas: [topicA, topicB].map(({ id }) => ({ topicId: id, count: 1 })) };
+  const frozenExam = await instructor('POST', '/api/exams', { body: examBody });
+  assert.equal(frozenExam.questionCount, 2);
+  assert.deepEqual(new Set(frozenExam.topicQuotas.map(quota => quota.topicId)), new Set([topicA.id, topicB.id]));
+  const edited = await instructor('PUT', questionPath, {
+    body: { ...original, prompt: 'Güncellenmiş soru metni?', correctIndex: 1 },
+  });
+  assert.equal(edited.correctIndex, 1);
+  const renamed = await instructor('PATCH', `/api/courses/${first.id}/topics/${topicA.id}`, { body: { name: 'Arama ağaçları' } });
+  assert.equal(renamed.name, 'Arama ağaçları');
+  assert.equal((await instructor('PATCH', `${questionPath}/archive`, { body: { archived: true } })).archived, true);
+  await instructor('POST', '/api/exams', { body: examBody, status: 400 });
+
+  let session = await startExam(frozenExam);
+  assert.equal(session.currentQuestion.id, bankQuestion.id);
+  assert.equal(session.currentQuestion.prompt, original.prompt);
+  assert.equal(session.currentQuestion.topic, topicA.name);
+  assert.deepEqual(session.currentQuestion.options, original.options);
+  session = await answer(session, { questionId: bankQuestion.id, optionIndex: 0, requestId: randomUUID() });
+  assert.equal(session.currentQuestion.id, questionB.id);
+  await answer(session, { questionId: questionB.id, optionIndex: 0, requestId: randomUUID() });
+  await student('POST', `/api/sessions/${session.id}/submit`);
+  const frozenReport = await report(frozenExam);
+  assert.equal(frozenReport.attempts.find(attempt => attempt.id === session.id)?.score, 100);
+
+  assert.equal((await instructor('PATCH', `${questionPath}/archive`, { body: { archived: false } })).archived, false);
+  const newExam = await instructor('POST', '/api/exams', { body: examBody });
+  const newSession = await startExam(newExam);
+  assert.equal(newSession.currentQuestion.prompt, edited.prompt);
+  assert.equal(newSession.currentQuestion.topic, renamed.name);
+});
+
 const adaptive = await createExam('adaptive');
 const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve konu dağılımı', async () => {
   const startedAt = Date.now();

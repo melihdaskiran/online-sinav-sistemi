@@ -27,6 +27,7 @@ h2 { font-size: 1.35rem; }
 h3 { font-size: 1.14rem; }
 .muted, .page-heading p, .panel-title p { color: var(--muted); }
 .page-heading, .panel-title { margin-bottom: 1.2rem; }
+.panel-title h2 { overflow-wrap: anywhere; }
 .page-heading p, .panel-title p { margin-top: .38rem; }
 .inline-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; margin: .85rem 0; border: 1px solid #efd9ae; border-radius: 10px; background: #fff8e9; padding: .8rem 1rem; color: #6d4611; }
 .inline-alert .button { min-height: 35px; }

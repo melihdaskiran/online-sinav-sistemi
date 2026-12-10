@@ -42,19 +42,21 @@ export function useRequest<T>(path: string) {
 
 export function Panel({
   title,
+  titleId,
   headingRef,
   description,
   children,
 }: {
   title: string;
+  titleId?: string;
   headingRef?: Ref<HTMLHeadingElement>;
   description?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="content-panel">
+    <section className="content-panel" aria-labelledby={titleId}>
       <header className="panel-title">
-        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h2>
+        <h2 id={titleId} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h2>
         {description && <p>{description}</p>}
       </header>
       {children}

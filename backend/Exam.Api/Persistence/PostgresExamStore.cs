@@ -4,10 +4,13 @@ namespace Exam.Api;
 
 internal sealed class PostgresExamStore : IExamStore
 {
-    // Use one application-specific lock in the current database. Reads can also reconcile deadlines.
-    internal const string TransactionLock = "SELECT pg_advisory_xact_lock(726201544, 1)";
-    private const string StartupLock = "SELECT pg_advisory_lock(726201544, 1)";
-    private const string StartupUnlock = "SELECT pg_advisory_unlock(726201544, 1)";
+    // Global operations exclude student transactions. Student operations share the global key,
+    // then take a student-specific key from PostgreSQL's separate bigint advisory lock namespace.
+    private const string ExamLockKey = "726201544, 1";
+    internal const string TransactionLock = "SELECT pg_advisory_xact_lock(" + ExamLockKey + ")";
+    private const string SharedTransactionLock = "SELECT pg_advisory_xact_lock_shared(" + ExamLockKey + ")";
+    private const string StartupLock = "SELECT pg_advisory_lock(" + ExamLockKey + ")";
+    private const string StartupUnlock = "SELECT pg_advisory_unlock(" + ExamLockKey + ")";
 
     private readonly IDbContextFactory<ExamDbContext> factory;
     private readonly TimeProvider clock;
@@ -97,17 +100,18 @@ internal sealed class PostgresExamStore : IExamStore
 
     private async Task<ExamState> ReadScopedStateAsync(ExamStoreScope scope, CancellationToken cancellation)
     {
-        using var lease = await transactionGate.EnterAsync(cancellation);
+        var studentId = ScopedStudentId(scope);
+        using var lease = await EnterScopedAsync(studentId, cancellation);
         await using var db = await factory.CreateDbContextAsync(cancellation);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
-        await db.Database.ExecuteSqlRawAsync(TransactionLock, cancellation);
+        await LockScopedTransactionAsync(db, studentId, cancellation);
 
         var now = UtcNow();
         var (state, sessionRecords) = await LoadScopedAsync(db, scope, cancellation);
         if (state.Sessions.Any(session => SessionExpiry.IsExpired(session, now)))
         {
             SessionExpiry.Complete(state, now);
-            TrackChanges(db, state, sessionRecords);
+            TrackSessions(db, state, sessionRecords);
             await db.SaveChangesAsync(cancellation);
         }
         await transaction.CommitAsync(cancellation);
@@ -117,19 +121,36 @@ internal sealed class PostgresExamStore : IExamStore
     public async Task<TResult> WriteScopedAsync<TResult>(
         Func<ExamState, DateTimeOffset, TResult> change, ExamStoreScope scope, CancellationToken cancellation)
     {
-        using var lease = await transactionGate.EnterAsync(cancellation);
+        var studentId = ScopedStudentId(scope);
+        using var lease = await EnterScopedAsync(studentId, cancellation);
         await using var db = await factory.CreateDbContextAsync(cancellation);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
-        await db.Database.ExecuteSqlRawAsync(TransactionLock, cancellation);
+        await LockScopedTransactionAsync(db, studentId, cancellation);
 
         var now = UtcNow();
         var (state, sessionRecords) = await LoadScopedAsync(db, scope, cancellation);
         SessionExpiry.Complete(state, now);
         var result = change(state, now);
-        TrackChanges(db, state, sessionRecords);
+        TrackSessions(db, state, sessionRecords);
         await db.SaveChangesAsync(cancellation);
         await transaction.CommitAsync(cancellation);
         return result;
+    }
+
+    private static string? ScopedStudentId(ExamStoreScope scope) => scope.Kind is ExamStoreScope.Target.StudentExamList or ExamStoreScope.Target.StudentExam
+        or ExamStoreScope.Target.StudentSession or ExamStoreScope.Target.StudentEvent or ExamStoreScope.Target.StudentResults
+        ? scope.ActorId : null;
+
+    private Task<IDisposable> EnterScopedAsync(string? studentId, CancellationToken cancellation) =>
+        studentId is null ? transactionGate.EnterAsync(cancellation) : transactionGate.EnterStudentAsync(studentId, cancellation);
+
+    private static Task LockScopedTransactionAsync(ExamDbContext db, string? studentId, CancellationToken cancellation) =>
+        studentId is null ? db.Database.ExecuteSqlRawAsync(TransactionLock, cancellation) : LockStudentTransactionAsync(db, studentId, cancellation);
+
+    internal static async Task LockStudentTransactionAsync(ExamDbContext db, string studentId, CancellationToken cancellation)
+    {
+        await db.Database.ExecuteSqlRawAsync(SharedTransactionLock, cancellation);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({studentId}, 726201544))", cancellation);
     }
 
     private DateTimeOffset UtcNow()
@@ -159,22 +180,41 @@ internal sealed class PostgresExamStore : IExamStore
         ExamDbContext db, ExamStoreScope scope, CancellationToken cancellation)
     {
         var queries = ScopeQueries(db, scope);
-        var sessions = await SessionDetails(queries.Sessions).ToDictionaryAsync(session => session.Id, cancellation);
+        // Only event recording and reporting need the session's security event history.
+        var includeEvents = scope.Kind is ExamStoreScope.Target.StudentEvent or ExamStoreScope.Target.InstructorReport;
+        var listingExams = scope.Kind == ExamStoreScope.Target.StudentExamList;
+        var sessionQuery = listingExams ? queries.Sessions : SessionDetails(queries.Sessions, includeEvents);
+        var sessions = await sessionQuery.ToDictionaryAsync(session => session.Id, cancellation);
+        var exams = queries.Exams.AsNoTracking().OrderBy(exam => exam.Id);
         var state = new ExamState
         {
-            Users = await queries.Users.OrderBy(user => user.Id).ToListAsync(cancellation),
-            Exams = await queries.Exams.OrderBy(exam => exam.Id).ToListAsync(cancellation),
+            Users = await queries.Users.AsNoTracking().OrderBy(user => user.Id).ToListAsync(cancellation),
+            Exams = listingExams
+                ? await StudentExamSummaries(exams, scope.ActorId).ToListAsync(cancellation)
+                : await exams.ToListAsync(cancellation),
             Sessions = sessions.Values.Select(session => session.ToSession()).ToList()
         };
         return (state, sessions);
     }
 
-    private static IQueryable<SessionRecord> SessionDetails(IQueryable<SessionRecord> sessions) => sessions
-        .Include(session => session.SelectedQuestions)
-        .Include(session => session.Answers)
-        .Include(session => session.Events)
-        .AsSplitQuery()
-        .OrderBy(session => session.Id);
+    private static IQueryable<ExamDefinition> StudentExamSummaries(IQueryable<ExamDefinition> exams, string studentId) =>
+        exams.Select(exam => new ExamDefinition(exam.Id, exam.InstructorId, exam.Title, exam.Mode, exam.DurationMinutes,
+            exam.TopicQuotas, Array.Empty<Question>())
+        {
+            Published = exam.Published,
+            OpensAt = exam.OpensAt,
+            ClosesAt = exam.ClosesAt,
+            ResultsPublishedAt = exam.ResultsPublishedAt,
+            Assignments = exam.Assignments.Where(assignment => assignment.StudentId == studentId).ToList()
+        });
+
+    private static IQueryable<SessionRecord> SessionDetails(IQueryable<SessionRecord> sessions, bool includeEvents = true)
+    {
+        IQueryable<SessionRecord> details = sessions.Include(session => session.SelectedQuestions).Include(session => session.Answers);
+        return (includeEvents ? details.Include(session => session.Events) : details)
+            .AsSplitQuery()
+            .OrderBy(session => session.Id);
+    }
 
     private static (IQueryable<ExamUser> Users, IQueryable<ExamDefinition> Exams, IQueryable<SessionRecord> Sessions)
         ScopeQueries(ExamDbContext db, ExamStoreScope scope)
@@ -195,7 +235,15 @@ internal sealed class PostgresExamStore : IExamStore
                         || sessions.Any(session => session.ExamId == exam.Id)));
                 return (actor, exams.Include(exam => exam.Assignments.Where(assignment => assignment.StudentId == actorId)), sessions);
             }
+            case ExamStoreScope.Target.StudentExamList:
+            {
+                var sessions = db.Sessions.Where(session => session.StudentId == actorId);
+                var exams = db.Exams.Where(exam => (exam.Published && exam.Assignments.Any(assignment => assignment.StudentId == actorId))
+                    || sessions.Any(session => session.ExamId == exam.Id));
+                return (actor, exams, sessions);
+            }
             case ExamStoreScope.Target.StudentSession:
+            case ExamStoreScope.Target.StudentEvent:
             {
                 var sessions = db.Sessions.Where(session => session.Id == resourceId && session.StudentId == actorId);
                 var exams = db.Exams.Where(exam => sessions.Any(session => session.ExamId == exam.Id));
@@ -232,7 +280,11 @@ internal sealed class PostgresExamStore : IExamStore
         AddNew(db, state.Users);
         AddNew(db, state.Questions);
         AddNew(db, state.Exams);
+        TrackSessions(db, state, records);
+    }
 
+    private static void TrackSessions(ExamDbContext db, ExamState state, Dictionary<string, SessionRecord> records)
+    {
         foreach (var session in state.Sessions)
         {
             if (!records.TryGetValue(session.Id, out var record))

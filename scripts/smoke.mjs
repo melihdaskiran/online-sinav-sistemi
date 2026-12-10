@@ -439,6 +439,82 @@ if (peerStudent) {
     assert.deepEqual(peerSession, completedAdaptive);
     await assertHiddenGrade(peerStudent, completedAdaptive);
   });
+
+  await step('İki API eşzamanlı sınav oturumlarını ve aynı oturumdaki işlemleri doğru kaydediyor', async () => {
+    const peerInstructor = client(peerUrl);
+    await login(peerInstructor, instructorEmail, 'instructor');
+    const sharedExam = await createExam('fixed', { access: examAccess(-60_000, 600_000, [studentEmail, otherStudentEmail]) });
+    const separateExam = await createExam('fixed');
+    const [shared, resumed, other, separate] = await Promise.all([
+      startExam(sharedExam), startExam(sharedExam, peerStudent),
+      startExam(sharedExam, otherStudent), startExam(separateExam, peerStudent),
+    ]);
+    assert.deepEqual(shared, resumed);
+    assert.equal(new Set([shared.id, other.id, separate.id]).size, 3);
+    assert.equal(shared.examId, sharedExam.id);
+    assert.equal(other.examId, sharedExam.id);
+    assert.equal(separate.examId, separateExam.id);
+
+    const sharedQuestion = getQuestion(shared);
+    const competing = [answerBody(sharedQuestion, true), answerBody(sharedQuestion, false)];
+    const reviewPath = `/api/sessions/${shared.id}/review`;
+    const event = { eventId: randomUUID(), type: 'tab_hidden' };
+    await Promise.all([
+      otherStudent('GET', `/api/sessions/${shared.id}`, { status: 404 }),
+      peerStudent('GET', `/api/sessions/${other.id}`, { status: 404 }),
+      otherInstructor('PATCH', reviewPath, { body: { status: 'reviewed' }, status: 404 }),
+    ]);
+    const [first, second, otherSaved, separateSaved] = await Promise.all([
+      answer(shared, competing[0], { status: [200, 409] }),
+      answer(shared, competing[1], { actor: peerStudent, status: [200, 409] }),
+      answer(other, answerBody(getQuestion(other), true), { actor: otherStudent }),
+      answer(separate, answerBody(getQuestion(separate), false), { actor: peerStudent }),
+      peerInstructor('PATCH', reviewPath, { body: { status: 'reviewed' }, status: 204 }),
+      peerStudent('POST', `/api/sessions/${shared.id}/events`, { body: event, status: 204 }),
+    ]);
+    const accepted = [first, second].findIndex(value => value?.id === shared.id);
+    assert.ok(accepted >= 0, 'Aynı soruya gelen iki farklı cevaptan biri kabul edilmeli.');
+    assert.equal([first, second].filter(value => value?.id === shared.id).length, 1);
+    assert.equal(typeof [first, second][1 - accepted]?.message, 'string');
+    assert.equal(otherSaved.answeredCount, 1);
+    assert.equal(separateSaved.answeredCount, 1);
+    const [read, replay] = await Promise.all([
+      peerStudent('GET', `/api/sessions/${shared.id}`), answer(shared, competing[accepted]),
+    ]);
+    assert.equal(read.answeredCount, 1);
+    assert.deepEqual(read, replay);
+
+    const [submitted, repeatedSubmit, otherSubmitted, separateSubmitted] = await Promise.all([
+      submit(shared), peerStudent('POST', `/api/sessions/${shared.id}/submit`),
+      otherStudent('POST', `/api/sessions/${other.id}/submit`), submit(separate),
+    ]);
+    assert.deepEqual(submitted, repeatedSubmit);
+    for (const result of [submitted, otherSubmitted, separateSubmitted]) {
+      assert.equal(result.status, 'submitted');
+      assert.equal(result.answeredCount, 1);
+      assert.equal(result.result, null);
+    }
+
+    const [sharedReport, peerReport, separateReport] = await Promise.all([
+      report(sharedExam), peerInstructor('GET', `/api/exams/${sharedExam.id}/report`), report(separateExam),
+    ]);
+    assert.deepEqual(sharedReport, peerReport);
+    assert.equal(sharedReport.attemptCount, 2);
+    assert.equal(sharedReport.completedCount, 2);
+    assert.equal(sharedReport.questions.reduce((total, item) => total + item.answeredCount, 0), 2);
+    const sharedAttempt = sharedReport.attempts.find(({ id }) => id === shared.id);
+    assert.equal(sharedAttempt.score, accepted === 0 ? 25 : 0);
+    assert.equal(sharedAttempt.reviewStatus, 'reviewed');
+    assert.equal(sharedAttempt.riskScore, 5);
+    assert.deepEqual(sharedAttempt.events.map(({ id, type }) => [id, type]), [[event.eventId, event.type]]);
+    assert.equal(sharedReport.attempts.find(({ id }) => id === other.id).score, 25);
+    assert.equal(separateReport.attemptCount, 1);
+    assert.equal(separateReport.attempts.find(({ id }) => id === separate.id).score, 0);
+    for (const [actor, ownSession, foreignSession] of [[peerStudent, shared, other], [otherStudent, other, shared]]) {
+      await assertHiddenGrade(actor, ownSession);
+      assert.equal(await resultFor(actor, foreignSession), undefined);
+    }
+  });
 }
 
 if (process.env.SMOKE_LIVE === '1') {
@@ -578,25 +654,35 @@ await step('Kapanıştan sonra yalnızca sınav sahibi notları yayımlayabiliyo
 
 if (process.env.SMOKE_DEADLINE === '1') {
   await step('Sunucu süre bitiminde oturumu kapatıyor', async () => {
-    const timed = await createExam('fixed', { durationMinutes: 1 });
-    const session = await startExam(timed);
+    const timed = await createExam('fixed', {
+      durationMinutes: 1, access: examAccess(-60_000, 600_000, [studentEmail, otherStudentEmail]),
+    });
+    const [session, other] = await Promise.all([startExam(timed), startExam(timed, otherStudent)]);
     const request = answerBody(getQuestion(session), true);
-    const remaining = Date.parse(session.deadline) - Date.now();
+    const otherRequest = answerBody(getQuestion(other), true);
+    const remaining = Math.max(Date.parse(session.deadline), Date.parse(other.deadline)) - Date.now();
     assert.ok(remaining > 0 && remaining <= 65_000);
     console.log('  Bir dakikalık sınav süresinin dolması bekleniyor.');
     await delay(remaining + 200);
-    await heartbeat(session);
-    await heartbeat(session, concurrentStudent);
-    const rejected = await answer(session, request, { actor: peerStudent ?? student });
-    const expired = await student('GET', `/api/sessions/${session.id}`);
+    const [rejected, expired, otherExpired, statistics] = await Promise.all([
+      answer(session, request, { actor: peerStudent ?? student }),
+      student('GET', `/api/sessions/${session.id}`),
+      answer(other, otherRequest, { actor: otherStudent }),
+      report(timed), heartbeat(session), heartbeat(session, concurrentStudent),
+    ]);
     assert.deepEqual(rejected, expired);
-    assert.equal(expired.status, 'expired');
-    assert.equal(expired.answeredCount, 0);
-    assert.equal(expired.result, null);
-    await assertHiddenGrade(student, expired);
-    const { score, events } = (await report(timed)).attempts[0];
-    assert.equal(score, 0);
-    assert.deepEqual(events, []);
+    for (const [actor, attempt] of [[student, expired], [otherStudent, otherExpired]]) {
+      assert.equal(attempt.status, 'expired');
+      assert.equal(attempt.answeredCount, 0);
+      assert.equal(attempt.result, null);
+      await assertHiddenGrade(actor, attempt);
+    }
+    assert.equal(statistics.completedCount, 2);
+    for (const { status, score, events } of statistics.attempts) {
+      assert.equal(status, 'expired');
+      assert.equal(score, 0);
+      assert.deepEqual(events, []);
+    }
   });
 }
 

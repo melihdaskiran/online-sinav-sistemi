@@ -47,7 +47,7 @@ if (!databaseSettings.ShouldSerialize("Maximum Pool Size"))
     databaseSettings.MaxPoolSize = 16;
 }
 builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(databaseSettings.ConnectionString));
-builder.Services.AddSingleton<ExamTransactionGate>();
+builder.Services.AddSingleton(_ => new ExamTransactionGate(Math.Clamp(databaseSettings.MaxPoolSize / 2, 1, 8)));
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<CatalogService>();
@@ -261,8 +261,8 @@ questions.MapPut("/{questionId}", (string questionId, CreateQuestionRequest requ
 questions.MapPatch("/{questionId}/archive", (string questionId, QuestionArchiveRequest request, ClaimsPrincipal user,
     CatalogService catalog, CancellationToken cancellation) => catalog.ArchiveQuestionAsync(UserId(user), questionId, request, cancellation));
 
-api.MapGet("/exams", (ClaimsPrincipal user, ExamService service) =>
-    service.ListExams(UserId(user), user.FindFirstValue(ClaimTypes.Role)!)).RequireAuthorization();
+api.MapGet("/exams", (ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.ListExamsAsync(UserId(user), user.FindFirstValue(ClaimTypes.Role)!, cancellation)).RequireAuthorization();
 api.MapPost("/exams", (CreateExamRequest request, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.CreateExamAsync(UserId(user), request, cancellation)).RequireAuthorization(ExamRoles.Instructor);
 api.MapPatch("/exams/{examId}/publication", (string examId, PublicationRequest request, ClaimsPrincipal user, ExamService service) =>

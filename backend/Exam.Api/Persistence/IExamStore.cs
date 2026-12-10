@@ -13,7 +13,9 @@ internal sealed class ExamStoreScope
     internal enum Target
     {
         StudentExam,
+        StudentExamList,
         StudentSession,
+        StudentEvent,
         StudentResults,
         InstructorReport,
         InstructorSession
@@ -33,8 +35,14 @@ internal sealed class ExamStoreScope
     public static ExamStoreScope ForStudentExam(string studentId, string examId) =>
         new(Target.StudentExam, studentId, examId);
 
+    public static ExamStoreScope ForStudentExamList(string studentId) =>
+        new(Target.StudentExamList, studentId);
+
     public static ExamStoreScope ForStudentSession(string studentId, string sessionId) =>
         new(Target.StudentSession, studentId, sessionId);
+
+    public static ExamStoreScope ForStudentEvent(string studentId, string sessionId) =>
+        new(Target.StudentEvent, studentId, sessionId);
 
     public static ExamStoreScope ForStudentResults(string studentId) =>
         new(Target.StudentResults, studentId);

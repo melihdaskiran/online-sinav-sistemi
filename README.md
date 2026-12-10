@@ -96,7 +96,9 @@ Parolalar ASP.NET Core Identity parola özetleyicisiyle saklanır. Kimlik doğru
 
 Sunucu her istekte rolü ve ilgili kayıt sahipliğini denetler. Eğitmenler kendi sınavlarını ve raporlarını yönetir. Öğrenciler kendi atamalarını, oturumlarını ve yayımlanan sonuçlarını görür. Öğrenciye soru metni, konu ve şıklar gönderilir. Soru güçlüğü ve cevap anahtarı eğitmen sorgularında kullanılır.
 
-EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. Sınav başlatma, cevap kaydetme ve teslim sorguları yalnızca ilgili sınav ve öğrenci oturumunu yükler. Eğitmen raporu isteğinde yalnızca eğitmenin sahip olduğu ilgili sınavın kayıtları yüklenir. API örnekleri, sınav işlemlerini PostgreSQL danışma kilidiyle sıraya alır.
+EF Core oturum başına soru ve istek kimliği tekilliğini, aynı öğrenci ve sınav için tek oturum kuralını veritabanı kısıtlarıyla uygular. Cevaplar, seçilen sorular ve risk olayları ayrı tablolarda saklanır. Sınav oluşturulurken seçilen soru havuzu ve konu kotaları sınav kaydında JSONB olarak korunur. Sınav başlatma, cevap kaydetme ve teslim sorguları yalnızca ilgili sınav ve öğrenci oturumunu yükler. Risk olayı kaydı ve eğitmen raporu, oturumun olay geçmişini kullanır. Öğrencinin sınav listesi için atamalar, sınav özetleri ve oturum durumları yeterlidir.
+
+Öğrenci işlemleri PostgreSQL’de ortak bir danışma kilidi altında öğrenciye özel işlem kilidi alır. Aynı öğrencinin oturum açma, cevap, teslim, risk ve etkinlik işlemleri iki ayrı API örneğine ulaşsa da sırayla işlenir. Farklı öğrenciler eşzamanlı işlenebilir. Eğitmen raporu, sınav yayını ve hesap durumunu değiştiren işlemler ortak kilidi tek başlarına alır. Sunucu süreyi işlem kilitlerini aldıktan sonra değerlendirir. Her API örneği bağlantı havuzunda pay bırakmak için eşzamanlı öğrenci işlemlerini havuz boyutunun yaklaşık yarısıyla ve en fazla sekizle sınırlar.
 
 Giriş, parola doğrulamasından sonra ilgili kullanıcı satırını kilitleyerek güncel parolayı ve hesabın etkinliğini yeniden denetler. Parola değişikliği ve hesap kapatma, aynı kullanıcı satırını güncelledikten sonra giriş oturumlarını iptal eder. Böylece eşzamanlı bir giriş hesabı kapatılmış veya parolası değiştirilmiş bir kullanıcının önceki kimlik bilgileriyle geçerli oturum bırakamaz. Süresi dolan giriş kayıtları başlangıçta ve saatte bir temizlenir.
 
@@ -223,7 +225,7 @@ export SMOKE_ADMIN_PASSWORD
 SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 node scripts/smoke.mjs http://127.0.0.1:5077
 ~~~
 
-`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum, cevap ve risk olayı yarışlarını doğrulayabilirsiniz. `SMOKE_LIVE=1`, SignalR oturumu kurar ve yalnızca sınav sahibinin bildirim alabileceğini de denetler.
+`SMOKE_FRESH_DB=1` boş başlangıçta sadece ilk yöneticinin bulunduğunu doğrular. Dolu test veritabanında bu seçeneği kaldırın. `SMOKE_DEADLINE=1` bir dakikalık gerçek süre dolumu testini çalıştırır ve süre sonrasında geç cevap ile rapor okumalarının çakışmasını denetler. Temel akış, atama ve sonuç yayını için kısa bir katılım penceresini de bekler. Aynı test veritabanına bağlanan ikinci bir API örneği varsa `SMOKE_PEER_URL=http://127.0.0.1:5078` ekleyerek süreçler arası oturum ve cevap yarışlarını, ayrı öğrencilerin kayıtlarının bağımsızlığını ve risk incelemesi ile teslimin uyumunu doğrulayabilirsiniz. `SMOKE_LIVE=1`, SignalR oturumu kurar ve yalnızca sınav sahibinin bildirim alabileceğini de denetler.
 
 [GitHub Actions doğrulaması](.github/workflows/verify.yml) her `main` gönderiminde ve çekme isteğinde birim testini, bağımlılık taramalarını, web derlemesini, PostgreSQL entegrasyonunu ve Chromium testlerini çalıştırır. Yerelde Chromium testini çalıştırmak için test PostgreSQL veritabanına bağlı API ve arayüzü başlatın. API’nin `ExamSecurity__PublicOrigin` ayarı arayüz adresiyle aynı olmalıdır. Testler kendi kullanıcı, soru ve sınav kayıtlarını API üzerinden oluşturur.
 
@@ -283,7 +285,7 @@ Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayı
 
 Önceki sürümde aynı anda sınav başlatıldığında PostgreSQL bağlantı ve sorgu zaman aşımları görüldü. Güncellenmiş sürüm ölçülen 1.750 HTTP isteğinin tamamını başarıyla karşıladı. Tüm istekler için 500 ms p95 hedefi üç senaryoda da aşıldı.
 
-#### Güncel sürümde giriş dâhil Cloud ölçümü
+#### Ders kataloğu sürümünde giriş dâhil Cloud ölçümü
 
 10 Aralık 2026 ölçümünde ders ve konu yönetimini içeren sürüm aynı Cloud kapasitesinde, PostgreSQL 17 ve k6 1.4.2 ile ölçüldü. Üç soruluk sınavlar, 250 ms düşünme süresi, 15 saniye istek zaman aşımı ve tek API örneği kullanıldı. Her senaryoda API temiz süreçten başladı ve tüm giriş istekleri aynı ağ kaynağından gönderildi. Her kullanıcı sayısı bir kez çalıştırıldı.
 
@@ -294,6 +296,18 @@ Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayı
 | 200 | 120 / 200 | 3,28 sn | 4,49 sn | 1,13 sn | %10 |
 
 200 kişilik senaryodaki 80 başarısız isteğin tamamı, tek kaynaktan dakikada 120 kimlik doğrulama isteği sınırının ürettiği HTTP 429 yanıtlarıydı. Giriş yapabilen 120 öğrencinin tamamı sınavı teslim etti. Hiçbir senaryoda HTTP 500 gözlenmedi. 500 ms p95 hedefi için özellikle giriş ve sınav başlatma sürelerinin iyileştirilmesi gerekiyor.
+
+#### Öğrenciye özel işlem kilidi karşılaştırması
+
+10 Aralık 2026 tarihinde `9607ac5` ile öğrenciye özel işlem kilidi kullanan API aynı PostgreSQL verisinin kopyalarında karşılaştırıldı. Ortam 2 vCPU ve 8 GiB bellek sınırına sahipti. Üç soruluk iki sınav, 250 ms düşünme süresi ve k6 1.4.2 kullanıldı. Her sürüm için ölçüm öncesi bir sınav akışı çalıştırıldı. Ardından her kullanıcı sayısı boş sınav oturumlarıyla bir kez ölçüldü. Girişler ölçümden önce tamamlandı. Sınav başlatma, cevap ve teslim istekleri ölçüldü.
+
+| Eşzamanlı öğrenci | Tamamlanan sınav | Önce tüm istekler p95 | Sonra tüm istekler p95 | Sonra cevap kaydı p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 50 / 50 | 772 ms | 542 ms | 328 ms |
+| 100 | 100 / 100 | 1,40 sn | 538 ms | 516 ms |
+| 200 | 200 / 200 | 1,84 sn | 1,00 sn | 1,10 sn |
+
+Her iki sürümde de 1.750 HTTP isteğinde hata görülmedi. Yeni sürümde 200 öğrenci senaryosunun p95 süresi yaklaşık yüzde 46 düştü. 500 ms hedefi üç senaryoda da henüz karşılanmadı.
 
 Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
 

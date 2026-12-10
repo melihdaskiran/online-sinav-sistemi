@@ -13,10 +13,10 @@ internal sealed class ExamSessionActivity(IDbContextFactory<ExamDbContext> facto
     public async Task<string?> RecordAsync(string studentId, string loginId, string attemptId,
         CancellationToken cancellationToken)
     {
-        using var lease = await transactionGate.EnterAsync(cancellationToken);
+        using var lease = await transactionGate.EnterStudentAsync(studentId, cancellationToken);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await db.Database.ExecuteSqlRawAsync(PostgresExamStore.TransactionLock, cancellationToken);
+        await PostgresExamStore.LockStudentTransactionAsync(db, studentId, cancellationToken);
 
         var session = await db.Sessions.SingleOrDefaultAsync(item => item.Id == attemptId && item.StudentId == studentId,
             cancellationToken) ?? throw new ApiError(404, "Sınav oturumu bulunamadı.");

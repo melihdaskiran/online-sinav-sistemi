@@ -2,24 +2,31 @@ namespace Exam.Api;
 
 internal sealed class ExamService(IExamStore store, CatalogService catalog, TimeProvider clock)
 {
-    public ExamView[] ListExams(string userId, string role) => store.Read(state =>
+    public Task<ExamView[]> ListExamsAsync(string userId, string role, CancellationToken cancellation) =>
+        role == ExamRoles.Student
+            ? store.ReadScopedAsync(state => ListStudentExams(state, userId), ExamStoreScope.ForStudentExamList(userId), cancellation)
+            : Task.FromResult(ListStaffExams(userId, role));
+
+    private ExamView[] ListStudentExams(ExamState state, string userId)
+    {
+        RequireActiveUser(state, userId, ExamRoles.Student);
+        var now = clock.GetUtcNow();
+        var attempts = state.Sessions.Where(session => session.StudentId == userId).ToDictionary(session => session.ExamId);
+        return state.Exams
+            .Where(exam => attempts.ContainsKey(exam.Id) || CanStart(exam, userId))
+            .Select(exam =>
+            {
+                var attempt = attempts.GetValueOrDefault(exam.Id);
+                var availability = attempt is null ? Availability(exam, now)
+                    : attempt.Status == "active" ? "in_progress" : "completed";
+                return ToExamView(exam, [], attempt is not null, availability);
+            }).ToArray();
+    }
+
+    private ExamView[] ListStaffExams(string userId, string role) => store.Read(state =>
     {
         RequireActiveUser(state, userId, role);
         var now = clock.GetUtcNow();
-        if (role == ExamRoles.Student)
-        {
-            var attempts = state.Sessions.Where(session => session.StudentId == userId).ToDictionary(session => session.ExamId);
-            return state.Exams
-                .Where(exam => attempts.ContainsKey(exam.Id) || CanStart(exam, userId))
-                .Select(exam =>
-                {
-                    var attempt = attempts.GetValueOrDefault(exam.Id);
-                    var availability = attempt is null ? Availability(exam, now)
-                        : attempt.Status == "active" ? "in_progress" : "completed";
-                    return ToExamView(exam, [], attempt is not null, availability);
-                }).ToArray();
-        }
-
         var attempted = state.Sessions.Select(session => session.ExamId).ToHashSet();
         var emails = state.Users.ToDictionary(user => user.Id, user => user.Email);
         return state.Exams
@@ -295,7 +302,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
                 return session.ExamId;
             }
             return null;
-        }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
+        }, ExamStoreScope.ForStudentEvent(studentId, sessionId), cancellation);
     }
 
     public Task<string?> ReviewSessionAsync(

@@ -2,6 +2,8 @@
 
 Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı ve sunucu olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
 
+[Bitirme projesi teknik değerlendirmesi ve savunma akışı](docs/bitirme-projesi-degerlendirme.md)
+
 ## Neler çalışıyor?
 
 | Rol | Kullanım |
@@ -261,6 +263,15 @@ k6 run scripts/load-exams.js
 
 Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Her çalıştırma için donanımı, veri setini ve girişin ölçüme dâhil olup olmadığını kaydedin. Tek kaynaktan bir API örneğine eşzamanlı giriş yapıldığında kaynak bazlı giriş sınırı `cold` sonucuna yansır.
 
+Linux üzerinde tek ve iki kaynaklı `cold` senaryolarını karşılaştırmak için yalıtılmış yerel API’ye doğrudan bağlanın. Her senaryo için temiz sınav oturumları, yeni başlatılmış API örneği ve `LOAD_AUTH_MODE=cold` ile hazırlanmış test hesapları kullanın. `--local-ips`, k6 istemcilerinin TCP kaynak adreslerini belirler. Aşağıdaki iki komutu ayrı test durumu hazırlayarak çalıştırın.
+
+~~~bash
+LOAD_AUTH_MODE=cold LOAD_VUS=200 k6 run --local-ips 127.0.0.2 scripts/load-exams.js
+LOAD_AUTH_MODE=cold LOAD_VUS=200 k6 run --local-ips 127.0.0.2,127.0.0.3 scripts/load-exams.js
+~~~
+
+`exam_login_ok`, `exam_login_rate_limited`, `exam_login_timeout`, `exam_login_server_error`, `exam_login_transport_error` ve `exam_login_other_http` sayaçları giriş sonuçlarını ayrı gösterir. Bu ölçüm doğrudan API bağlantısının davranışını gösterir. Ters vekil veya kurum ağıyla yapılan kurulumda API’nin gözlemlediği kaynak adresleri ayrıca doğrulanmalıdır.
+
 #### Giriş dâhil ilk Cloud ölçümü
 
 Ölçüm, 2 vCPU kotası ve 8 GiB bellek sınırı olan Cloud ortamında PostgreSQL 17, tek API örneği, üç soruluk sınavlar ve 250 ms cevap düşünme aralığıyla yapıldı. Her senaryo boş oturumlarla başladı.
@@ -308,6 +319,22 @@ Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayı
 | 200 | 200 / 200 | 1,84 sn | 1,00 sn | 1,10 sn |
 
 Her iki sürümde de 1.750 HTTP isteğinde hata görülmedi. Yeni sürümde 200 öğrenci senaryosunun p95 süresi yaklaşık yüzde 46 düştü. 500 ms hedefi üç senaryoda da henüz karşılanmadı.
+
+#### Öğrenciye özel kilitle giriş dâhil Cloud ölçümü
+
+10 Aralık 2026’da `f30b469` uygulama sürümünün `Release` derlemesi, 2 vCPU ve 8 GiB bellek sınırı olan Cloud ortamında test edildi. PostgreSQL 17, k6 1.4.2, iki adet üç soruluk sınav, 250 ms düşünme aralığı ve 15 saniye istek zaman aşımı kullanıldı. Her ölçüm öncesi bir ısınma akışı çalıştırıldı ve sınav oturumları temizlendi. Doğrudan bağlantıda iki yerel TCP kaynağı kullanıldığında her kaynaktan 100 giriş gönderildi.
+
+| Doğrudan API senaryosu | Tekrar | Teslim | HTTP hata oranı | Girişte HTTP 429 | Tüm istekler p95 | Giriş p95 | Başlatma p95 | Cevap p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 öğrenci, tek kaynak | 1 | 100 / 100 | %0 | 0 | 3,93 sn | 5,89 sn | 1,58 sn | 1,61 sn |
+| 200 öğrenci, tek kaynak | 1 | 120 / 200 | %10 | 80 | 4,02 sn | 5,89 sn | 1,60 sn | 1,53 sn |
+| 200 öğrenci, iki kaynak | 3 | Her tekrarda 200 / 200 | %0 | 0 | 7,56 sn | 11,43 sn | 2,19 sn | 2,01 sn |
+
+Üç tekrarlı satırda her sütun, o metriğin tekrarlar arasındaki medyanını gösterir. İki kaynaklı çalıştırmalarda tüm isteklerin p95 değerleri 7,13–7,85 sn arasındaydı. Hiçbir doğrudan API senaryosunda giriş zaman aşımı veya HTTP 5xx gözlenmedi. Tek kaynakta hız sınırına takılan 80 öğrenci sınav akışına başlamadığı için iki senaryonun tüm istek p95 değerleri farklı sayıda tamamlanan akışı kapsar. 500 ms hedefi bu koşullarda karşılanmadı.
+
+**Next.js üzerinden ölçüm.** Aynı 200 öğrenci iki yerel kaynak adresinden Next.js yönlendirmesine gönderildi. API, girişleri Next.js’in tek yerel bağlantı kaynağı altında değerlendirdi. Tek çalıştırmada 120 öğrenci sınavı tamamladı. 800 HTTP isteğinin 80’i hız sınırı nedeniyle HTTP 429 döndürdü. Tüm istekler için p95 4,58 sn, giriş için 7,42 sn ve sınav başlatma için 1,97 sn oldu. Bu sonuç, kurum kurulumunda giriş kapasitesinin kullanılan ters vekil ve güvenilir kaynak adresi yapılandırmasıyla birlikte doğrulanması gerektiğini gösterir.
+
+Ayrı bir deneyde EF Core bağlamlarını havuzda yeniden kullanan aday aynı iki kaynaklı senaryoda üç kez çalıştırıldı. Tüm istekler için medyan p95 7,56 sn’den 8,34 sn’ye yükseldi. Bu nedenle bağlam havuzu değişikliği yayımlanmadı.
 
 Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
 

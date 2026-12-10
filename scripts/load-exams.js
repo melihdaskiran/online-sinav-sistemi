@@ -2,7 +2,7 @@ import { check, fail, sleep } from 'k6';
 import { SharedArray } from 'k6/data';
 import execution from 'k6/execution';
 import http from 'k6/http';
-import { Rate, Trend } from 'k6/metrics';
+import { Counter, Rate, Trend } from 'k6/metrics';
 
 // Cold: { email, password, examId }. Warm: { email, cookie, examId }.
 // Use provision-load.mjs to prepare fresh local-only fixtures before each run.
@@ -63,6 +63,10 @@ const routeMetrics = Object.fromEntries(['login', 'start', 'answer', 'submit'].m
   latency: new Trend(`exam_${route}_duration`, true),
   failure: new Rate(`exam_${route}_failed`),
 }]));
+const loginOutcomes = Object.fromEntries([
+  'ok', 'rate_limited', 'timeout', 'server_error', 'transport_error', 'other_http',
+].map((outcome) => [outcome, new Counter(`exam_login_${outcome}`)]));
+const requestTimeoutCode = 1050;
 
 http.setResponseCallback(http.expectedStatuses(200));
 
@@ -79,6 +83,20 @@ export const options = {
   },
 };
 
+export function setup() {
+  if (authMode === 'cold') {
+    Object.values(loginOutcomes).forEach((counter) => counter.add(0));
+  }
+}
+
+function loginOutcome(response) {
+  if (response.status === 200) return 'ok';
+  if (response.status === 429) return 'rate_limited';
+  if (response.status >= 500 && response.status < 600) return 'server_error';
+  if (response.status === 0) return response.error_code === requestTimeoutCode ? 'timeout' : 'transport_error';
+  return 'other_http';
+}
+
 function post(path, name, body, cookie) {
   const response = http.post(`${baseUrl}${path}`, body ? JSON.stringify(body) : null, {
     headers: {
@@ -92,6 +110,7 @@ function post(path, name, body, cookie) {
   });
   routeMetrics[name].latency.add(response.timings.duration);
   routeMetrics[name].failure.add(response.status !== 200);
+  if (name === 'login') loginOutcomes[loginOutcome(response)].add(1);
   if (!check(response, { [`${name} HTTP 200`]: (value) => value.status === 200 })) {
     fail(`${name} HTTP ${response.status}`);
   }

@@ -10,6 +10,9 @@ internal sealed class SessionRecord
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset QuestionOpenedAt { get; set; }
     public string ReviewStatus { get; set; } = "pending";
+    public string? DraftQuestionId { get; private set; }
+    public int? DraftOptionIndex { get; private set; }
+    public int? DraftVersion { get; private set; }
     // Written by the activity service. Keep these out of the exam snapshot and API views.
     public string? LastActivityLoginId { get; set; }
     public DateTimeOffset? LastActivityAt { get; set; }
@@ -39,6 +42,9 @@ internal sealed class SessionRecord
             CompletedAt = CompletedAt,
             QuestionOpenedAt = QuestionOpenedAt,
             ReviewStatus = ReviewStatus,
+            AnswerDraft = DraftQuestionId is { } questionId && DraftOptionIndex is { } optionIndex && DraftVersion is { } version
+                ? new AnswerDraft(questionId, optionIndex, version)
+                : null,
             SelectedQuestionIds = selectedQuestions.Select(question => question.QuestionId).ToList(),
             Answers = answers,
             Events = Events.OrderBy(item => item.Position).Select(item => item.ToEvent()).ToList()
@@ -51,6 +57,9 @@ internal sealed class SessionRecord
         CompletedAt = session.CompletedAt?.ToUniversalTime();
         QuestionOpenedAt = session.QuestionOpenedAt.ToUniversalTime();
         ReviewStatus = session.ReviewStatus;
+        DraftQuestionId = session.AnswerDraft?.QuestionId;
+        DraftOptionIndex = session.AnswerDraft?.OptionIndex;
+        DraftVersion = session.AnswerDraft?.Version;
         if (session.Status != "active")
         {
             LastActivityLoginId = null;

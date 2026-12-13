@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
+import { expect, test, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
 const examHeaders = { "X-Exam-Request": "1" };
 const options = ["Birinci seçenek", "İkinci seçenek", "Üçüncü seçenek", "Dördüncü seçenek"];
@@ -11,6 +11,7 @@ type Session = {
   result: unknown;
   answeredCount: number;
   currentQuestion: { id: string; prompt: string; topic: string } | null;
+  answerDraft?: { questionId: string; optionIndex: number; version: number };
 };
 
 async function json<T>(response: APIResponse, status = 200): Promise<T> {
@@ -64,25 +65,29 @@ function istanbulDateInput(instant: string) {
   return local.toISOString().slice(0, 16);
 }
 
-test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavyeyle eksiksiz teslim eder", async ({ page, playwright, request, baseURL }) => {
-  const { runId, instructor, student } = await createAccounts(request);
-  const api = await playwright.request.newContext({ baseURL });
-  const topic = `Oturum akışı ${runId}`;
-  const title = `Bağlantı kontrolü ${runId}`;
-  const prompts = [`${runId} numaralı birinci soru?`, `${runId} numaralı ikinci soru?`];
-
+async function createStudentExam(request: APIRequest, baseURL: string | undefined, instructor: Credentials, student: Credentials, title: string, prompts: string[]) {
+  const api = await request.newContext({ baseURL });
   try {
     await loginApi(api, instructor, "instructor");
     for (const [index, prompt] of prompts.entries()) {
       await json(await api.post("/api/questions", {
         headers: examHeaders,
-        data: { topic, prompt, difficulty: index === 0 ? "easy" : "medium", options, correctIndex: 0 },
+        data: { topic: title, prompt, difficulty: index === 0 ? "easy" : "medium", options, correctIndex: 0 },
       }));
     }
-    await json(await api.post("/api/exams", { headers: examHeaders, data: examData(title, student.email, { topic, count: 2 }) }));
+    return await json<{ id: string }>(await api.post("/api/exams", {
+      headers: examHeaders, data: examData(title, student.email, { topic: title, count: prompts.length }),
+    }));
   } finally {
     await api.dispose();
   }
+}
+
+test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavyeyle eksiksiz teslim eder", async ({ page, playwright, request, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(request);
+  const title = `Bağlantı kontrolü ${runId}`;
+  const prompts = [`${runId} numaralı birinci soru?`, `${runId} numaralı ikinci soru?`];
+  await createStudentExam(playwright.request, baseURL, instructor, student, title, prompts);
 
   await loginPage(page, student);
   await page.getByRole("button", { name: `${title}: Sınava gir`, exact: true }).press("Enter");
@@ -131,6 +136,94 @@ test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavye
   await expect(page.getByRole("heading", { name: "Sınav tamamlandı" })).toBeFocused();
   const submitted = await json<Session>(await page.request.get(`/api/sessions/${replay.id}`));
   expect(submitted).toMatchObject({ status: "submitted", answeredCount: 2, result: null });
+});
+
+test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve yanıtı bir kez kesinleştirir", async ({ page, playwright, request, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(request);
+  const title = `Taslak kontrolü ${runId}`;
+  const prompts = [`${runId} numaralı birinci soru?`, `${runId} numaralı ikinci soru?`];
+  const exam = await createStudentExam(playwright.request, baseURL, instructor, student, title, prompts);
+
+  await loginPage(page, student);
+  const launched = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === `/api/exams/${exam.id}/sessions`);
+  await page.getByRole("button", { name: `${title}: Sınava gir`, exact: true }).press("Enter");
+  const started = await launched;
+  expect(started.status()).toBe(200);
+  const { id, currentQuestion: question }: Session = await started.json();
+  if (!question) throw new Error("Başlatılan sınav için soru bekleniyordu.");
+  expect(prompts).toContain(question.prompt);
+  const nextPrompt = question.prompt === prompts[0] ? prompts[1] : prompts[0];
+  const sessionUrl = `/api/sessions/${id}`;
+  const legend = page.locator("legend");
+  const progress = page.getByRole("progressbar", { name: "Sınav ilerlemesi" });
+  const firstOption = page.getByRole("radio", { name: options[0], exact: true });
+  const secondOption = page.getByRole("radio", { name: options[1], exact: true });
+  const savedStatus = page.getByRole("status").filter({ hasText: "Taslak kaydedildi." });
+
+  await expect(legend).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(firstOption).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(savedStatus).toBeVisible();
+  const first = await json<Session>(await page.request.get(sessionUrl));
+  expect(first).toMatchObject({
+    currentQuestion: { id: question.id }, answeredCount: 0, answerDraft: { questionId: question.id, optionIndex: 0 },
+  });
+
+  const staleTab = await page.context().newPage();
+  await staleTab.goto("/");
+  await staleTab.getByRole("button", { name: `${title}: Sınava devam et`, exact: true }).click();
+  await expect(staleTab.getByRole("radio", { name: options[0], exact: true })).toBeChecked();
+
+  await page.reload();
+  await expect(legend).toHaveText(question.prompt);
+  await expect(legend).toBeFocused();
+  await expect(firstOption).toBeChecked();
+  await expect(progress).toHaveAttribute("value", "0");
+  await page.keyboard.press("Tab");
+  await expect(firstOption).toBeFocused();
+  const draftChanged = page.waitForResponse(response => response.request().method() === "PUT" &&
+    new URL(response.url()).pathname === `${sessionUrl}/answer-draft` && response.request().postDataJSON().optionIndex === 1);
+  await page.keyboard.press("ArrowDown");
+  await expect(secondOption).toBeFocused();
+  await expect(secondOption).toBeChecked();
+  expect((await draftChanged).status()).toBe(200);
+  await expect(savedStatus).toBeVisible();
+  const changed = await json<Session>(await page.request.get(sessionUrl));
+  expect(changed).toMatchObject({
+    currentQuestion: { id: question.id }, answeredCount: 0, answerDraft: { questionId: question.id, optionIndex: 1 },
+  });
+  expect(changed.answerDraft!.version).toBeGreaterThan(first.answerDraft!.version);
+
+  const conflict = staleTab.waitForResponse(response => response.request().method() === "PUT" &&
+    new URL(response.url()).pathname === `${sessionUrl}/answer-draft`);
+  await staleTab.getByRole("radio", { name: options[2], exact: true }).click();
+  expect((await conflict).status()).toBe(409);
+  await expect(staleTab.getByRole("status").filter({ hasText: "Güncel seçim gösteriliyor." })).toBeVisible();
+  await expect(staleTab.getByRole("radio", { name: options[1], exact: true })).toBeChecked();
+  expect((await json<Session>(await staleTab.request.get(sessionUrl))).answerDraft).toEqual(changed.answerDraft);
+  await staleTab.close();
+
+  await page.reload();
+  await expect(legend).toHaveText(question.prompt);
+  await expect(secondOption).toBeChecked();
+  await expect(progress).toHaveAttribute("value", "0");
+  const confirmed = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === `${sessionUrl}/answers`);
+  await page.getByRole("button", { name: "Kaydet ve ilerle", exact: true }).press("Enter");
+  const confirmation = await confirmed;
+  expect(confirmation.status()).toBe(200);
+  const answer = confirmation.request().postDataJSON();
+  expect(answer).toMatchObject({ questionId: question.id, optionIndex: 1 });
+  await expect(progress).toHaveAttribute("value", "1");
+  await expect(legend).toHaveText(nextPrompt);
+  await expect(legend).toBeFocused();
+
+  const replay = await json<Session>(await page.request.post(`${sessionUrl}/answers`, { headers: examHeaders, data: answer }));
+  expect(replay.answeredCount).toBe(1);
+  expect(replay.currentQuestion?.prompt).toBe(nextPrompt);
+  expect(replay.answerDraft).toBeUndefined();
 });
 
 test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav sorusu korunur", async ({ page, request, playwright, baseURL }) => {

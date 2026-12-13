@@ -189,6 +189,7 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .question-option:hover, .question-option:has(input:checked) { border-color: #a2bbed; background: #f0f5ff; }
 .question-option input { width: 15px; height: 15px; flex: 0 0 15px; }
 .option-letter { display: grid; width: 27px; height: 27px; flex: 0 0 27px; place-items: center; border-radius: 6px; background: #e9effc; color: #284c8e; font-size: .77rem; font-weight: 750; }
+.answer-draft-status:empty { margin: 0; }
 .question-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: 1.1rem; }
 .exam-guidance > svg { margin-bottom: .6rem; color: #315cbc; }
 .exam-guidance h2 { font-size: 1.05rem; }

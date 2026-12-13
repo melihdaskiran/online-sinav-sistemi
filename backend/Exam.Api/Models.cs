@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Exam.Api;
 
 internal static class ExamRoles
@@ -70,11 +72,14 @@ internal sealed class ExamSession
     public string Status { get; set; } = "active";
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset QuestionOpenedAt { get; set; }
+    public AnswerDraft? AnswerDraft { get; set; }
     public List<string> SelectedQuestionIds { get; init; } = [];
     public List<StudentAnswer> Answers { get; init; } = [];
     public List<SecurityEvent> Events { get; init; } = [];
     public string ReviewStatus { get; set; } = "pending";
 }
+
+internal sealed record AnswerDraft(string QuestionId, int OptionIndex, int Version);
 
 internal sealed record StudentAnswer(
     string QuestionId,
@@ -124,7 +129,8 @@ internal sealed record SessionView(
     int AnsweredCount,
     int QuestionCount,
     CurrentQuestionView? CurrentQuestion,
-    ResultView? Result);
+    ResultView? Result,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AnswerDraft? AnswerDraft = null);
 
 internal sealed record ResultView(double Score, int CorrectCount, int QuestionCount);
 
@@ -178,6 +184,7 @@ internal sealed record CreateExamRequest(
     DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record PublicationRequest(bool? Published);
+internal sealed record SaveAnswerDraftRequest(string? QuestionId, int? OptionIndex, int? ExpectedVersion);
 internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
 internal sealed record RecordEventRequest(string? EventId, string? Type);
 internal sealed record ReviewRequest(string? Status);

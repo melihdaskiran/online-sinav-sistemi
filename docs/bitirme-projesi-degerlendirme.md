@@ -7,7 +7,7 @@ Proje, çevrimiçi çoktan seçmeli sınav hazırlama, uygulama ve değerlendirm
 | Önerilen bileşen | Gerçeklenen işlev |
 | --- | --- |
 | Rol ve içerik yönetimi | Yönetici hesapları açar ve yönetir. Eğitmen ders, konu, soru bankası, öğrenci grubu ve sınav ataması yapabilir. Öğrenci kendi atamalarını ve yayımlanmış sonuçlarını görür. |
-| Sınav ve veri bütünlüğü | Sunucu başlangıç ve bitiş zamanını doğrular. Her öğrenci için sınav başına bir oturum tutulur. Aynı cevap isteğinin tekrar gönderilmesi yeni kayıt üretmez. Sınav oluşturulurken soru havuzu kopyalanır, böylece soru bankasındaki sonraki değişiklikler mevcut sınavları etkilemez. |
+| Sınav ve veri bütünlüğü | Sunucu başlangıç ve bitiş zamanını doğrular. Her öğrenci için sınav başına bir oturum tutulur. Seçilen şık otomatik olarak cevap taslağına yazılır ve sayfa yenilenince geri gelir. Cevap onaylandığında kesinleşir. Aynı kesinleştirme isteğinin tekrar gönderilmesi yeni kayıt üretmez. Sınav oluşturulurken soru havuzu kopyalanır, böylece soru bankasındaki sonraki değişiklikler mevcut sınavları etkilemez. |
 | Risk incelemesi | Eğitmen oturum durumunu, risk puanını, zaman damgalı olayları ve inceleme durumunu görür. Bağlantının geri gelmesi ayrı bir teknik olay olarak raporlanır ve puan ağırlığı sıfırdır. |
 | Adaptif seçim | İlk hedef orta zorluktur. Önceki cevaba göre hedef bir basamak değişir. Konu kotaları ve daha önce gösterilen sorular seçimde dikkate alınır. Hedef zorluk için soru kalmadığında en yakın uygun düzey kullanılır. |
 | Raporlama | Katılım, puan dağılımı, ortalama, medyan ve standart sapma ile madde doğru cevap oranı, ayırt edicilik ve cevap süreleri raporlanır. CSV doğrudan indirilir. PDF, tarayıcının yazdırma görünümünden alınır. |
@@ -15,6 +15,8 @@ Proje, çevrimiçi çoktan seçmeli sınav hazırlama, uygulama ve değerlendirm
 Next.js arayüzü aynı kaynak üzerinden ASP.NET Core Minimal API’ye erişir. API, kimlik, sınav, risk ve raporlama işlevlerini tek bir modüler uygulamada çalıştırır. Veri kalıcılığı PostgreSQL ve EF Core ile sağlanır. SignalR, eğitmenin yalnızca yetkili olduğu oturumlar için güncelleme sinyali almasını sağlar. Puan dağılımı yerel HTML `meter` öğeleri ve sayısal değerlerle gösterilir.
 
 Oturum açma çerezindeki kayıt sunucuda doğrulanır. Sunucu rol ve kayıt sahipliğini denetler. Aynı öğrencinin sınav işlemleri iki API örneğine ulaşsa da PostgreSQL işlem kilidiyle sıraya alınır. Farklı öğrencilerin işlemleri paralel ilerler. PostgreSQL tekillik kısıtları, yinelenen oturum ve cevap kayıtlarını ayrıca önler. [Mimari ve sınav kuralları](../README.md#mimari)
+
+Sınav verilerini kurumun belirleyebileceği süre boyunca saklamak için bir temizleme işi eklendi. Önizleme modu uygun sınav ve bağlı kayıtları toplam olarak sayar. Silme modu, sonuçları yayımlanmış ve tüm oturumları tamamlanmış eski sınavları atama, cevap ve risk olaylarıyla birlikte tek PostgreSQL işleminde kaldırır. Uygulama varsayılan olarak silme yapmaz. [Sınav verisi saklama ayarları](../README.md#sınav-verisi-saklama)
 
 ## Algoritmaların değerlendirilmesi
 
@@ -35,6 +37,8 @@ Yüksek eşik, bu örneklerde normal kullanım uyarılarını azaltırken incele
 ## Doğrulama ve performans
 
 `f30b469` sürümünde 10 birim testi, gerçek PostgreSQL ile 20 entegrasyon senaryosu ve iki Chromium akışı başarılı oldu. Senaryolar arasında rol ve kayıt sahipliği, süre bitiminden sonra gelen cevap, iki API örneğine ulaşan eşzamanlı istekler ve eğitmenin sonuç yayımı yer alır. [GitHub Actions sonucu](https://github.com/melihdaskiran/online-sinav-sistemi/actions/runs/48572980174)
+
+Cevap taslağı ve veri saklama güncellemesinde 20 birim testi, 21 PostgreSQL entegrasyon senaryosu ve üç Chromium akışı başarıyla tamamlandı. Tarayıcı testi, sayfa yenilemesinden sonra taslağın geri geldiğini ve eski bir sekmedeki seçimin güncel taslağı değiştiremediğini doğruladı. Yalıtılmış veritabanındaki saklama deneyinde önizleme hiçbir kayıt değiştirmedi. İki API örneği temizlik çalıştırdığında üç uygun sınav bir kez silindi ve koruma kapsamındaki kayıtların sağlama değerleri aynı kaldı.
 
 Yük testlerinde k6 1.4.2 ve PostgreSQL 17 kullanıldı. Test ortamında 2 vCPU, 8 GiB bellek sınırı ve tek API örneği vardı. Üç soruluk sınavlar ve 250 ms düşünme aralığı kullanıldı. p95, istek sürelerinin 95. yüzdelik dilimini gösterir. Başarı hedefi p95’in 500 ms altında olması, HTTP hata oranının yüzde 1’in altında kalması ve tüm sınavların tamamlanmasıdır.
 
@@ -77,6 +81,6 @@ Aynı iki kaynaklı deneyde, EF Core veri bağlamını havuzdan yeniden kullanan
 ## Savunmada gösterilecek akış
 
 1. Yönetici iki test hesabı açar. Eğitmen ders, konu ve soru havuzu oluşturur, konu kotalı bir sınavı öğrenciye atar ve yayımlar.
-2. Öğrenci sınavı başlatır, cevap verir ve sayfayı yenileyerek aynı oturuma döner. Bir tarayıcı olayı oluştuğunda eğitmen zaman çizelgesi ile risk puanını gösterir.
+2. Öğrenci sınavı başlatır, bir şık seçer ve sayfayı yeniler. Aynı oturum açılır ve seçilen şık geri gelir. Öğrenci şıkkı onaylayarak ilerler. Bir tarayıcı olayı oluştuğunda eğitmen zaman çizelgesi ile risk puanını gösterir.
 3. Öğrenci sınavı teslim eder. Eğitmen soru istatistiklerini, puan dağılımını ve rapor çıktısını açar. Sonuç yayımı sonrasında öğrenci puanını kendi ekranında görür.
 4. Sunumda simülasyonun zorluk uzaklığı karşılaştırması, risk inceleme tablosu ve giriş dâhil yük testi birlikte gösterilir. Her tabloda örneklem ve test koşulları belirtilir.

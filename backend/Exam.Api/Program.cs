@@ -53,6 +53,8 @@ builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<CatalogService>();
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddHostedService<ExpiredLoginCleanup>();
+builder.Services.AddSingleton(ExamRetentionPolicy.Read(builder.Configuration));
+builder.Services.AddHostedService<ExamRetention>();
 builder.Services.AddSingleton<AccountManagement>();
 builder.Services.AddSingleton<StudentGroups>();
 builder.Services.AddSingleton<ExamSessionActivity>();
@@ -291,6 +293,9 @@ api.MapPost("/exams/{examId}/sessions", async (string examId, ClaimsPrincipal us
 var sessions = api.MapGroup("/sessions/{sessionId}");
 sessions.MapGet("", (string sessionId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.GetSessionAsync(UserId(user), sessionId, cancellation)).RequireAuthorization(ExamRoles.Student);
+sessions.MapPut("/answer-draft", (string sessionId, SaveAnswerDraftRequest request, ClaimsPrincipal user,
+    ExamService service, CancellationToken cancellation) =>
+    service.SaveAnswerDraftAsync(UserId(user), sessionId, request, cancellation)).RequireAuthorization(ExamRoles.Student);
 sessions.MapPost("/answers", (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.SaveAnswerAsync(UserId(user), sessionId, request, cancellation)).RequireAuthorization(ExamRoles.Student);
 sessions.MapPost("/submit", async (string sessionId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live, CancellationToken cancellation) =>

@@ -211,6 +211,10 @@ function answer(session, body, { actor = student, status = 200 } = {}) {
   return actor('POST', `/api/sessions/${session.id}/answers`, { body, status });
 }
 
+function saveDraft(session, body, { actor = student, status = 200 } = {}) {
+  return actor('PUT', `/api/sessions/${session.id}/answer-draft`, { body, status });
+}
+
 function report(exam) {
   return instructor('GET', `/api/exams/${exam.id}/report`);
 }
@@ -295,6 +299,51 @@ await step('Ders sahipliği, aynı adlı konular ve geçmiş sınavın soru kopy
   const newSession = await startExam(newExam);
   assert.equal(newSession.currentQuestion.prompt, edited.prompt);
   assert.equal(newSession.currentQuestion.topic, renamed.name);
+});
+
+await step('Cevap taslağı iki API arasında kalıcı, sürümlü ve onaydan önce puanlanmıyor', async () => {
+  const exam = await createExam('fixed');
+  const current = await startExam(exam);
+  const question = getQuestion(current);
+  const first = { questionId: question.id, optionIndex: answerBody(question, false).optionIndex, expectedVersion: 0 };
+  const reader = peerStudent ?? student;
+  assert.equal(current.answerDraft, undefined);
+  await saveDraft(current, first, { actor: otherStudent, status: 404 });
+  await saveDraft(current, first, { actor: instructor, status: 403 });
+  await saveDraft(current, { ...first, optionIndex: question.options.length }, { status: 400 });
+
+  const saved = await saveDraft(current, first);
+  assert.deepEqual(saved.answerDraft, { questionId: question.id, optionIndex: first.optionIndex, version: 1 });
+  assert.equal(saved.answeredCount, 0);
+  assert.deepEqual(saved.currentQuestion, question);
+  assert.equal(saved.result, null);
+  assert.deepEqual(await reader('GET', `/api/sessions/${current.id}`), saved);
+  assert.deepEqual(await saveDraft(current, first, { actor: reader }), saved);
+
+  const correct = answerBody(question, true);
+  await saveDraft(current, { ...first, optionIndex: correct.optionIndex }, { status: 409 });
+  const updated = await saveDraft(current, {
+    questionId: question.id, optionIndex: correct.optionIndex, expectedVersion: 1,
+  }, { actor: reader });
+  assert.deepEqual(updated.answerDraft, { questionId: question.id, optionIndex: correct.optionIndex, version: 2 });
+  assert.equal(updated.answeredCount, 0);
+  assert.equal((await report(exam)).questions.reduce((total, item) => total + item.answeredCount, 0), 0);
+  await saveDraft(current, first, { status: 409 });
+  assert.deepEqual(await student('GET', `/api/sessions/${current.id}`), updated);
+
+  const confirmed = await answer(current, correct);
+  assert.equal(confirmed.answeredCount, 1);
+  assert.equal(confirmed.answerDraft, undefined);
+  assert.notEqual(confirmed.currentQuestion.id, question.id);
+  assert.deepEqual(await answer(current, correct, { actor: reader }), confirmed);
+  await saveDraft(current, { ...first, expectedVersion: 2 }, { actor: reader, status: 409 });
+
+  const nextQuestion = getQuestion(confirmed);
+  await saveDraft(confirmed, { questionId: nextQuestion.id, optionIndex: 0, expectedVersion: 0 }, { actor: reader });
+  const submitted = await student('POST', `/api/sessions/${current.id}/submit`);
+  assert.equal(submitted.answeredCount, 1);
+  assert.equal(submitted.answerDraft, undefined);
+  assert.equal((await report(exam)).attempts.find(({ id }) => id === current.id)?.score, 25);
 });
 
 const adaptive = await createExam('adaptive');
@@ -660,20 +709,26 @@ if (process.env.SMOKE_DEADLINE === '1') {
     const [session, other] = await Promise.all([startExam(timed), startExam(timed, otherStudent)]);
     const request = answerBody(getQuestion(session), true);
     const otherRequest = answerBody(getQuestion(other), true);
+    const draft = { questionId: request.questionId, optionIndex: request.optionIndex, expectedVersion: 0 };
+    assert.equal((await saveDraft(session, draft)).answerDraft?.version, 1);
     const remaining = Math.max(Date.parse(session.deadline), Date.parse(other.deadline)) - Date.now();
     assert.ok(remaining > 0 && remaining <= 65_000);
     console.log('  Bir dakikalık sınav süresinin dolması bekleniyor.');
     await delay(remaining + 200);
-    const [rejected, expired, otherExpired, statistics] = await Promise.all([
+    const [rejected, expired, otherExpired, statistics, lateDraft] = await Promise.all([
       answer(session, request, { actor: peerStudent ?? student }),
       student('GET', `/api/sessions/${session.id}`),
       answer(other, otherRequest, { actor: otherStudent }),
-      report(timed), heartbeat(session), heartbeat(session, concurrentStudent),
+      report(timed),
+      saveDraft(session, { ...draft, expectedVersion: 1 }, { actor: peerStudent ?? student }),
+      heartbeat(session), heartbeat(session, concurrentStudent),
     ]);
     assert.deepEqual(rejected, expired);
+    assert.deepEqual(lateDraft, expired);
     for (const [actor, attempt] of [[student, expired], [otherStudent, otherExpired]]) {
       assert.equal(attempt.status, 'expired');
       assert.equal(attempt.answeredCount, 0);
+      assert.equal(attempt.answerDraft, undefined);
       assert.equal(attempt.result, null);
       await assertHiddenGrade(actor, attempt);
     }

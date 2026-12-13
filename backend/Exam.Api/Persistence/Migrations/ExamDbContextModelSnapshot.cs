@@ -378,6 +378,15 @@ namespace Exam.Api.Persistence.Migrations
                     b.Property<DateTimeOffset>("Deadline")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("DraftOptionIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DraftQuestionId")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("DraftVersion")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ExamId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -413,6 +422,8 @@ namespace Exam.Api.Persistence.Migrations
                     b.ToTable("exam_sessions", null, t =>
                         {
                             t.HasCheckConstraint("CK_exam_sessions_activity_pair", "(\"LastActivityLoginId\" IS NULL) = (\"LastActivityAt\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_exam_sessions_answer_draft", "(\"DraftQuestionId\" IS NULL AND \"DraftOptionIndex\" IS NULL AND \"DraftVersion\" IS NULL)\nOR (\"DraftQuestionId\" IS NOT NULL AND char_length(\"DraftQuestionId\") BETWEEN 1 AND 100\n    AND \"DraftOptionIndex\" IS NOT NULL AND \"DraftOptionIndex\" BETWEEN 0 AND 5\n    AND \"DraftVersion\" IS NOT NULL AND \"DraftVersion\" > 0)");
                         });
                 });
 

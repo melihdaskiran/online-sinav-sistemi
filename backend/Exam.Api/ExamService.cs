@@ -223,6 +223,52 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         return ToSessionView(session, SessionExam(state, session));
     }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
 
+    public Task<SessionView> SaveAnswerDraftAsync(
+        string studentId, string sessionId, SaveAnswerDraftRequest request, CancellationToken cancellation)
+    {
+        var questionId = RequireText(request.QuestionId, "Soru kimliği", 1, 100);
+        if (request.OptionIndex is not int optionIndex || optionIndex < 0)
+        {
+            throw Invalid("Geçerli bir cevap seçeneği gerekir.");
+        }
+        if (request.ExpectedVersion is not int expectedVersion || expectedVersion < 0)
+        {
+            throw Invalid("Geçerli bir taslak sürümü gerekir.");
+        }
+
+        return store.WriteScopedAsync((state, _) =>
+        {
+            var session = FindOwnedSession(state, studentId, sessionId);
+            var exam = SessionExam(state, session);
+            if (session.Status != "active")
+            {
+                return ToSessionView(session, exam);
+            }
+            if (CurrentQuestion(session, exam) is not { } question || question.Id != questionId)
+            {
+                throw Conflict("Yalnızca ekrandaki güncel sorunun taslağı kaydedilebilir.");
+            }
+            if (optionIndex >= question.Options.Length)
+            {
+                throw Invalid("Geçerli bir cevap seçeneği gerekir.");
+            }
+
+            var current = DraftForQuestion(session, question);
+            if (current?.OptionIndex == optionIndex)
+            {
+                return ToSessionView(session, exam);
+            }
+            var currentVersion = current?.Version ?? 0;
+            if (currentVersion != expectedVersion || currentVersion == int.MaxValue)
+            {
+                throw Conflict("Cevap taslağı değişti. Güncel taslağı yeniden yükleyin.");
+            }
+
+            session.AnswerDraft = new AnswerDraft(questionId, optionIndex, currentVersion + 1);
+            return ToSessionView(session, exam);
+        }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
+    }
+
     public Task<SessionView> SaveAnswerAsync(
         string studentId, string sessionId, SaveAnswerRequest request, CancellationToken cancellation)
     {
@@ -261,6 +307,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
 
             session.Answers.Add(new StudentAnswer(questionId, optionIndex, requestId,
                 optionIndex == question.CorrectIndex, Math.Max(0, (now - session.QuestionOpenedAt).TotalSeconds)));
+            session.AnswerDraft = null;
             SelectNextQuestion(exam, session, now);
             return ToSessionView(session, exam);
         }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
@@ -274,6 +321,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         {
             session.Status = "submitted";
             session.CompletedAt = now;
+            session.AnswerDraft = null;
         }
         return ToSessionView(session, SessionExam(state, session));
     }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
@@ -505,8 +553,11 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
             session.Answers.Count, exam.QuestionCount,
             question is null ? null : new CurrentQuestionView(
                 question.Id, question.Prompt, question.Topic, question.Options),
-            VisibleResult(session, exam));
+            VisibleResult(session, exam), DraftForQuestion(session, question));
     }
+
+    private static AnswerDraft? DraftForQuestion(ExamSession session, Question? question) =>
+        session.AnswerDraft is { } draft && draft.QuestionId == question?.Id ? draft : null;
 
     private static string NewId() => Guid.NewGuid().ToString("N");
     private static bool SameTopic(string left, string right) => left.Equals(right, StringComparison.OrdinalIgnoreCase);

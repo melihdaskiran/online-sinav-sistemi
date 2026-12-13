@@ -147,8 +147,17 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         modelBuilder.Entity<SessionRecord>(session =>
         {
             session.ToTable("exam_sessions", table =>
+            {
                 table.HasCheckConstraint("CK_exam_sessions_activity_pair",
-                    """("LastActivityLoginId" IS NULL) = ("LastActivityAt" IS NULL)"""));
+                    """("LastActivityLoginId" IS NULL) = ("LastActivityAt" IS NULL)""");
+                table.HasCheckConstraint("CK_exam_sessions_answer_draft",
+                    """
+                    ("DraftQuestionId" IS NULL AND "DraftOptionIndex" IS NULL AND "DraftVersion" IS NULL)
+                    OR ("DraftQuestionId" IS NOT NULL AND char_length("DraftQuestionId") BETWEEN 1 AND 100
+                        AND "DraftOptionIndex" IS NOT NULL AND "DraftOptionIndex" BETWEEN 0 AND 5
+                        AND "DraftVersion" IS NOT NULL AND "DraftVersion" > 0)
+                    """);
+            });
             session.HasIndex(item => new { item.ExamId, item.StudentId }).IsUnique();
             session.HasOne<ExamDefinition>().WithMany().HasForeignKey(item => item.ExamId)
                 .OnDelete(DeleteBehavior.Restrict);

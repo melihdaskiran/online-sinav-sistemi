@@ -127,6 +127,10 @@ Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konul
 
 API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bitişini belirler. Arayüzdeki sayaç bu zamanın görsel karşılığıdır. Yeniden bağlanan öğrenci aynı oturuma döner. Her cevap bir istek kimliği taşır. Aynı isteğin tekrarı ikinci bir cevap üretmez. Soru kimliği oturumun o anki sorusuyla eşleşmelidir. Sınavın ham puanı, doğru cevap sayısının toplam soru sayısına oranının 100 ile çarpılmasıyla hesaplanır. Boş kalan sorular sıfır puan getirir.
 
+Öğrenci şık seçtiğinde seçim, o sorunun cevap taslağı olarak PostgreSQL’e otomatik kaydedilir. Kaydedilen taslak sayfa yenilendiğinde veya öğrenci yeniden giriş yaptığında geri gelir. Öğrenci **Kaydet ve ilerle** veya **Yanıtı kaydet** düğmesine basana kadar şıkkını değiştirebilir. Kesinleşen cevap puanlamaya katılır ve adaptif sınavda sonraki sorunun seçimini belirler. Sınav teslim edildiğinde veya süresi dolduğunda onaylanmamış taslak temizlenir ve soru boş sayılır.
+
+Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta `answerDraft` alanı içinde soru kimliğini, seçeneği ve sürümü döndürür. Aynı şıkkın tekrar gönderilmesi yeni bir sürüm oluşturmaz. Eski sürümle farklı şıkkı yazma isteğine HTTP 409 döner. İstemci, geçerli oturumu yeniden okuyarak güncel seçimi görebilir.
+
 ### Sabit ve adaptif soru seçimi
 
 - Sabit sınavda soru dizisi sınavın konu kotalarıyla belirlenir. Öğrencinin bir önceki cevabı sırayı değiştirmez.
@@ -197,7 +201,8 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `PATCH /exams/{id}/access` | Eğitmen | Kendi taslağının öğrenci atamasını ve takvimini güncelle |
 | `PATCH /exams/{id}/results-publication` | Eğitmen | Kapanmış sınavın sonuçlarını yayımla |
 | `POST /exams/{id}/sessions` · `GET /sessions/{id}` | Öğrenci | Oturum başlat, sürdür veya getir |
-| `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kaydet |
+| `PUT /sessions/{id}/answer-draft` | Öğrenci | Geçerli sorunun seçimini `questionId`, `optionIndex` ve `expectedVersion` ile taslak olarak kaydet |
+| `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kesinleştir |
 | `POST /sessions/{id}/submit` | Öğrenci | Sınavı teslim et |
 | `POST /sessions/{id}/heartbeat` | Öğrenci | Kendi aktif sınav oturumunun etkinliğini bildir |
 | `/api/live-exams` | Eğitmen | SignalR ile kendi sınavındaki değişikliklerin sinyalini al |
@@ -205,6 +210,19 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `GET /results` | Öğrenci | Kendi sonuçlarını listele |
 | `GET /exams/{id}/report` · `PATCH /sessions/{id}/review` | Eğitmen | Kendi sınavının raporunu gör ve oturum inceleme durumunu güncelle |
 | `GET /exams/{id}/report.csv` | Eğitmen | Kendi sınavının özet ve soru istatistiklerini dışa aktar |
+
+## Sınav verisi saklama
+
+`ExamRetention__Mode` ayarı varsayılan olarak `disabled` değerindedir. Kurum veya proje sahibi bir saklama süresi belirlediğinde önce `dry-run` ile kapsama girecek sınav, atama, oturum, cevap ve olayların toplam sayısını kontrol edebilir. API başlangıçta ve ardından günde bir kontrol yapar. Kayıtlar için kişisel tanımlayıcılar yerine toplam sayılar günlüğe yazılır.
+
+~~~bash
+export ExamRetention__Mode=dry-run
+export ExamRetention__Days=365
+~~~
+
+365 gün örnek bir değerdir. `dry-run` ve `apply` için pozitif gün sayısı gerekir. Sonuçları yayımlanmış bir sınavın kapsam içine girmesi için kapanışı, sonuç yayımı, oturumların tamamlanma zamanı ve oturum sürelerinin bitişi saklama sınırında veya öncesinde olmalıdır. Bir sınavın kaydı, atamaları, oturumları, cevapları ve risk olayları PostgreSQL’de tek işlemde silinir. Böylece öğrenci sonucu ve eğitmen raporu birlikte kaldırılır. Soru bankası, dersler, konular, hesaplar ve hesap işlem geçmişi bu işin kapsamı dışındadır.
+
+Doğrulama sonrasında silmeyi uygulamak için `ExamRetention__Mode=apply` ayarlanır ve API yeniden başlatılır. Bu mod başlangıçta ve sonraki günlük kontrollerde en fazla 100 uygun sınavı işler. Birden fazla API örneği aynı veritabanını kullanıyorsa işlemler PostgreSQL kilidiyle sıraya alınır. Yedeklerin saklama ve silme süresi ayrıca işletim politikasında tanımlanmalıdır.
 
 ## Doğrulama
 

@@ -1,12 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Maximize, ShieldCheck } from "lucide-react";
-import { api, errorMessage } from "./api";
+import { api, ApiError, errorMessage } from "./api";
 
 type Question = { id: string; prompt: string; topic: string; options: string[] };
-type PendingAnswer = { questionId: string; optionIndex: number; requestId: string };
+type AnswerChoice = { questionId: string; optionIndex: number };
+type AnswerDraft = AnswerChoice & { version: number };
+type PendingAnswer = AnswerChoice & { requestId: string };
+type DraftStatus = "idle" | "saving" | "saved" | "conflict" | "failed";
+type DraftQueue = {
+  questionId: string;
+  saved: AnswerDraft | null;
+  desired: AnswerChoice | null;
+  uncertain: AnswerChoice | null;
+  refresh: boolean;
+  controller: AbortController | null;
+};
 type EventType = "tab_hidden" | "fullscreen_exit" | "connection_restored";
 
 export type Session = {
@@ -19,6 +30,7 @@ export type Session = {
   answeredCount: number;
   questionCount: number;
   currentQuestion: Question | null;
+  answerDraft?: AnswerDraft | null;
   result: { score: number; correctCount: number; questionCount: number } | null;
 };
 
@@ -46,6 +58,137 @@ function timer(seconds: number) {
   return `${minutes}:${(seconds % 60).toString().padStart(2, "0")}`;
 }
 
+function useAnswerDraft(path: string, cacheKey: string, questionId: string | undefined, answerDraft: AnswerDraft | null,
+  onSession: (session: Session) => void) {
+  const [choice, setChoice] = useState<AnswerChoice | null>(null);
+  const [status, setStatus] = useState<DraftStatus>("idle");
+  const queue = useRef<DraftQueue | null>(null);
+  const savedQuestionId = answerDraft?.questionId;
+  const savedOption = answerDraft?.optionIndex;
+  const savedVersion = answerDraft?.version;
+
+  const flush = useCallback(async () => {
+    const run = queue.current;
+    if (!run || run.controller || (!run.desired && !run.refresh)) return;
+
+    const controller = new AbortController();
+    run.controller = controller;
+    const current = () => queue.current === run && run.controller === controller;
+    async function request(url: string, options: RequestInit = {}) {
+      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        return await api<Session>(url, { ...options, signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+    setStatus("saving");
+    try {
+      while (run.desired || run.refresh) {
+        if (run.refresh) {
+          const next = await request(path);
+          if (!current()) return;
+          run.refresh = false;
+          run.desired = null;
+          run.uncertain = null;
+          run.saved = next.answerDraft ?? null;
+          const pending = pendingAnswer(cacheKey);
+          if (pending?.questionId === run.questionId && pending.optionIndex !== run.saved?.optionIndex) {
+            sessionStorage.removeItem(cacheKey);
+          }
+          setChoice(run.saved);
+          setStatus("conflict");
+          if (next.status !== "active" || next.currentQuestion?.id !== run.questionId) onSession(next);
+          return;
+        }
+
+        // Retry a request whose response was lost before sending a newer local choice.
+        const outgoing = run.uncertain ?? run.desired;
+        if (!outgoing) break;
+        const expectedVersion = run.saved?.version ?? 0;
+        run.uncertain = outgoing;
+        let next: Session;
+        try {
+          next = await request(`${path}/answer-draft`, {
+            method: "PUT", body: JSON.stringify({ ...outgoing, expectedVersion }),
+          });
+        } catch (error) {
+          if (!current()) return;
+          if (error instanceof ApiError && error.status === 409) {
+            run.refresh = true;
+            continue;
+          }
+          throw error;
+        }
+
+        if (!current()) return;
+        if (next.status !== "active" || next.currentQuestion?.id !== run.questionId) {
+          onSession(next);
+          return;
+        }
+        if (!next.answerDraft) throw new Error("Taslak kaydı doğrulanamadı.");
+        if (next.answerDraft.version > expectedVersion + 1) {
+          run.refresh = true;
+          continue;
+        }
+        run.saved = next.answerDraft;
+        run.uncertain = null;
+        if (run.desired?.optionIndex === run.saved.optionIndex) run.desired = null;
+      }
+      setStatus("saved");
+    } catch {
+      if (current()) setStatus("failed");
+    } finally {
+      if (run.controller === controller) run.controller = null;
+    }
+  }, [cacheKey, onSession, path]);
+
+  useEffect(() => {
+    const pending = pendingAnswer(cacheKey);
+    if (pending && pending.questionId !== questionId) sessionStorage.removeItem(cacheKey);
+    if (!questionId) return;
+
+    const saved = savedQuestionId === questionId && savedOption !== undefined && savedVersion !== undefined
+      ? { questionId, optionIndex: savedOption, version: savedVersion } : null;
+    const run: DraftQueue = { questionId, saved, desired: null, uncertain: null, refresh: false, controller: null };
+    queue.current = run;
+    const initial = pending?.questionId === questionId ? pending : saved;
+    setChoice(initial);
+    setStatus(saved && initial?.optionIndex === saved.optionIndex ? "saved" : "idle");
+    const retryOnReconnect = () => { void flush(); };
+    window.addEventListener("online", retryOnReconnect);
+    return () => {
+      window.removeEventListener("online", retryOnReconnect);
+      run.controller?.abort();
+      queue.current = null;
+    };
+  }, [cacheKey, flush, questionId, savedQuestionId, savedOption, savedVersion]);
+
+  function choose(optionIndex: number) {
+    const run = queue.current;
+    if (!run || run.questionId !== questionId) return;
+    const pending = pendingAnswer(cacheKey);
+    if (pending?.questionId === run.questionId && pending.optionIndex !== optionIndex) sessionStorage.removeItem(cacheKey);
+    const next = { questionId: run.questionId, optionIndex };
+    setChoice(next);
+    run.desired = next;
+    void flush();
+  }
+
+  function stop() {
+    const run = queue.current;
+    if (!run) return;
+    run.controller?.abort();
+    run.controller = null;
+    run.desired = null;
+    run.uncertain = null;
+    run.refresh = false;
+    setStatus("idle");
+  }
+
+  return { choice: choice?.questionId === questionId ? choice : null, status, choose, stop, retry: flush };
+}
+
 export function ExamSession({ session, onSession, onLeave }: {
   session: Session;
   onSession: (session: Session) => void;
@@ -56,7 +199,6 @@ export function ExamSession({ session, onSession, onLeave }: {
   const cacheKey = `exam:pending-answer:${id}`;
   const active = session.status === "active";
   const [now, setNow] = useState(Date.now);
-  const [choice, setChoice] = useState<{ questionId: string; optionIndex: number } | null>(null);
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -65,17 +207,12 @@ export function ExamSession({ session, onSession, onLeave }: {
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const seconds = Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000));
   const localDeadlineReached = seconds === 0;
+  const draft = useAnswerDraft(path, cacheKey, active ? question?.id : undefined, session.answerDraft ?? null, onSession);
 
   useEffect(() => {
     const target = active && question?.id && !confirmed ? questionPrompt.current : statusHeading.current;
     target?.focus();
   }, [active, confirmed, question?.id]);
-
-  useEffect(() => {
-    const pending = pendingAnswer(cacheKey);
-    if (pending && pending.questionId === question?.id) setChoice(pending);
-    else if (pending) sessionStorage.removeItem(cacheKey);
-  }, [cacheKey, question?.id]);
 
   useEffect(() => {
     if (!active) return;
@@ -186,11 +323,13 @@ export function ExamSession({ session, onSession, onLeave }: {
 
   async function saveAnswer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const { choice } = draft;
     if (!question || !choice || choice.questionId !== question.id || busy) return;
     const remembered = pendingAnswer(cacheKey);
     const outgoing = remembered?.questionId === choice.questionId && remembered.optionIndex === choice.optionIndex
       ? remembered
-      : { ...choice, requestId: requestId() };
+      : { questionId: choice.questionId, optionIndex: choice.optionIndex, requestId: requestId() };
+    draft.stop();
     sessionStorage.setItem(cacheKey, JSON.stringify(outgoing));
     setBusy(true);
     setIssue("");
@@ -214,6 +353,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   }
 
   async function submit() {
+    draft.stop();
     setBusy(true);
     setIssue("");
     try {
@@ -242,7 +382,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   }
 
   const canSubmit = session.answeredCount === session.questionCount || confirmed;
-  const chosenOption = choice?.questionId === question?.id ? choice?.optionIndex : undefined;
+  const chosenOption = draft.choice?.optionIndex;
 
   return (
     <div className="session-layout">
@@ -264,11 +404,18 @@ export function ExamSession({ session, onSession, onLeave }: {
               <legend ref={questionPrompt} tabIndex={-1}>{question.prompt}</legend>
               {question.options.map((option, index) => (
                 <label key={index} className="question-option">
-                  <input type="radio" name="answer" checked={chosenOption === index} onChange={() => setChoice({ questionId: question.id, optionIndex: index })} />
+                  <input type="radio" name="answer" checked={chosenOption === index} onChange={() => draft.choose(index)} />
                   <span className="option-letter" aria-hidden="true">{String.fromCharCode(65 + index)}</span><span>{option}</span>
                 </label>
               ))}
             </fieldset>
+            <p className="table-note answer-draft-status" role="status">
+              {draft.status === "saving" && "Taslak kaydediliyor…"}
+              {draft.status === "saved" && "Taslak kaydedildi."}
+              {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor."}
+              {draft.status === "failed" && "Taslak kaydedilemedi."}
+            </p>
+            {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void draft.retry()}>Taslağı tekrar kaydet</button>}
             <div className="question-actions">
               <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
               <button className="button button-primary" disabled={chosenOption === undefined || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Yanıtı kaydet" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
@@ -287,7 +434,7 @@ export function ExamSession({ session, onSession, onLeave }: {
 
         <aside className="content-panel exam-guidance" aria-label="Sınav oturumu bilgisi">
           <ShieldCheck size={23} aria-hidden="true" /><h2>Oturum bilgisi</h2>
-          <p>Kaydettiğin yanıt değiştirilemez. Sınav listesini açsan da süre işlemeye devam eder.</p>
+          <p>Seçimin taslak olarak kaydedilir. Yanıtı kesinleştirmek için kaydetme düğmesine bas. Sınav listesini açsan da süre işlemeye devam eder.</p>
           <p>Açık sınavdaki sekme gizleme ve tam ekrandan çıkma olayları eğitmen incelemesi için kaydedilebilir.</p>
           {!fullscreen && typeof document !== "undefined" && document.fullscreenEnabled && <button className="button button-secondary" type="button" onClick={enterFullscreen}><Maximize size={16} aria-hidden="true" /> Tam ekran</button>}
         </aside>

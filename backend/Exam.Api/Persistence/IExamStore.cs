@@ -65,6 +65,7 @@ internal static class SessionExpiry
         {
             session.Status = "expired";
             session.CompletedAt = session.Deadline;
+            session.AnswerDraft = null;
         }
     }
 }

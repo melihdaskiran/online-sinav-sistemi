@@ -17,13 +17,16 @@
     "@microsoft/signalr": "^11.0.0",
     "lucide-react": "^0.468.0",
     "next": "^16.1.0",
+    "pdfmake": "0.2.23",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "recharts": "3.11.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^22.0.0",
+    "@types/pdfmake": "0.2.13",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "tailwindcss": "^4.1.0",

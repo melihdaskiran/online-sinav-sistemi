@@ -1,0 +1,10 @@
+bin
+obj
+.keys
+App_Data
+data
+.env
+.env.*
+.git
+*.log
+appsettings.*.json

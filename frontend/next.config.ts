@@ -4,6 +4,7 @@ const apiOrigin = process.env.BACKEND_URL ?? "http://127.0.0.1:5000";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  output: process.env.NEXT_STANDALONE === "1" ? "standalone" : undefined,
   async headers() {
     return [{
       source: "/:path*",

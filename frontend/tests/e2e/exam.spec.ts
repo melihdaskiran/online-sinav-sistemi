@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
 const examHeaders = { "X-Exam-Request": "1" };
@@ -322,4 +323,21 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   await page.reload();
   await menu.getByRole("button", { name: "Soru bankası", exact: true }).click();
   await expect(archive).toBeVisible();
+
+  await menu.getByRole("button", { name: "Raporlar", exact: true }).click();
+  await page.getByRole("combobox", { name: "Sınav", exact: true }).selectOption(existingExam.id);
+  const chart = page.getByRole("img", { name: "Puan aralıklarına göre öğrenci sayısı", exact: true });
+  await expect(chart.locator("svg")).toBeVisible();
+  const highestBucket = page.getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "80–100", exact: true }),
+  });
+  await expect(highestBucket.getByRole("cell", { name: "1", exact: true })).toBeVisible();
+
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "PDF indir", exact: true }).click();
+  const pdf = await downloaded;
+  expect(pdf.suggestedFilename()).toBe("sinav-raporu.pdf");
+  const bytes = await readFile(await pdf.path());
+  expect(bytes.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+  expect(bytes.length).toBeGreaterThan(1000);
 });

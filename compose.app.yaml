@@ -1,0 +1,42 @@
+services:
+  db:
+    ports: !reset []
+
+  api:
+    build:
+      context: ./backend/Exam.Api
+    environment:
+      EXAM_DB_PASSWORD: "${EXAM_DB_PASSWORD:?Set EXAM_DB_PASSWORD}"
+      ExamBootstrap__Email: "${ExamBootstrap__Email:-}"
+      ExamBootstrap__Name: "${ExamBootstrap__Name:-}"
+      ExamBootstrap__Password: "${ExamBootstrap__Password:-}"
+      ExamSecurity__PublicOrigin: "${EXAM_PUBLIC_ORIGIN:-http://127.0.0.1:${EXAM_WEB_PORT:-3000}}"
+      ExamSecurity__AllowInsecureHttp: "${EXAM_ALLOW_LOCAL_HTTP:-true}"
+      ExamRetention__Mode: "${ExamRetention__Mode:-disabled}"
+      ExamRetention__Days: "${ExamRetention__Days:-}"
+    ports:
+      - "127.0.0.1:${EXAM_WEB_PORT:-3000}:3000"
+    volumes:
+      - exam-keys:/var/lib/exam/keys
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    build:
+      context: ./frontend
+    environment:
+      HOSTNAME: "0.0.0.0"
+    # The API requires a loopback peer for local HTTP. Both services share this loopback.
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  exam-keys:

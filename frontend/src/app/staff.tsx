@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import { Admin } from "./admin";
@@ -9,6 +10,13 @@ import { Groups, studentEmailAddresses, type StudentGroup } from "./groups";
 import { useLiveExamReport } from "./live-exam";
 import { Questions, type Question } from "./questions";
 import { formatDate, useRequest, Panel, RequestFeedback, Table, MutationFeedback, type FormState } from "./staff-ui";
+import { ReportExport } from "./report-export";
+import type { ReportStatistics } from "./report-pdf";
+
+const GradeDistributionChart = dynamic(() => import("./grade-distribution-chart"), {
+  ssr: false,
+  loading: () => <div className="grade-distribution-chart" />,
+});
 
 type StaffProps = {
   role: "admin" | "instructor";
@@ -62,25 +70,7 @@ type Exam = {
   availability: keyof typeof availabilityLabels;
 };
 
-type ExamReport = {
-  resultsPublishedAt: string | null;
-  attemptCount: number;
-  completedCount: number;
-  mean: number | null;
-  median: number | null;
-  stdDev: number | null;
-  distribution: { label: string; count: number }[];
-  questions: {
-    id: string;
-    prompt: string;
-    answeredCount: number;
-    correctRate: number | null;
-    averageSeconds: number | null;
-    discrimination: number | null;
-    discriminationSampleSize: number | null;
-  }[];
-  attempts: Attempt[];
-};
+type ExamReport = ReportStatistics & { attempts: Attempt[] };
 
 type Attempt = {
   id: string;
@@ -434,8 +424,6 @@ function Exams() {
 }
 
 function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }) {
-  const largestBucket = Math.max(1, ...report.distribution.map(({ count }) => count));
-
   return (
     <>
       <div className="stat-grid">
@@ -447,15 +435,17 @@ function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }
       </div>
       <Panel title="Puan dağılımı">
         {report.completedCount ? (
-          <Table headings={["Puan aralığı", "Dağılım", "Öğrenci"]}>
-            {report.distribution.map(({ label, count }) => (
-              <tr key={label}>
-                <th scope="row">{label}</th>
-                <td><meter aria-label={`${label} aralığındaki öğrenci sayısı`} min={0} max={largestBucket} value={count} /></td>
-                <td>{count}</td>
-              </tr>
-            ))}
-          </Table>
+          <>
+            <GradeDistributionChart distribution={report.distribution} />
+            <Table headings={["Puan aralığı", "Öğrenci"]}>
+              {report.distribution.map(({ label, count }) => (
+                <tr key={label}>
+                  <th scope="row">{label}</th>
+                  <td>{count}</td>
+                </tr>
+              ))}
+            </Table>
+          </>
         ) : <p className="empty-state">Puan dağılımı ilk tamamlanan oturumla birlikte görünür.</p>}
       </Panel>
       <Panel title="Soru istatistikleri">
@@ -607,10 +597,7 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
           <MutationFeedback state={formState} />
         </Panel>
       </div>
-      <div className="report-export-actions">
-        <a className="button button-secondary" href={`/api/exams/${encodeURIComponent(exam.id)}/report.csv`} download>CSV indir</a>
-        <button type="button" className="button button-secondary" onClick={() => window.print()}>PDF / Yazdır</button>
-      </div>
+      <ReportExport examId={exam.id} title={exam.title} fixed={exam.mode === "fixed"} />
       <div className="form-grid report-print-content">
         <h1 className="report-print-title">{exam.title} · Sınav raporu</h1>
       {exam.mode === "adaptive" && (

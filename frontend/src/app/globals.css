@@ -169,6 +169,7 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .data-table tbody th { font-weight: 700; }
 .data-table tbody tr:last-child > * { border-bottom: 0; }
 .table-note { margin-top: .75rem; color: var(--muted); font-size: .84rem; }
+.grade-distribution-chart { width: 100%; min-width: 0; height: 12rem; margin-bottom: .75rem; }
 
 .session-layout { display: grid; gap: 1rem; }
 .session-layout > .link-button { justify-self: start; }
@@ -241,6 +242,7 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .report-print-title { display: none; }
 
 @media print {
+  .grade-distribution-chart { display: none; }
   body:has(.report-print-content) { color: #000; background: #fff; }
   body:has(.report-print-content) :is(.sidebar, .topbar, .skip-link, .report-selector, .report-live-status, .report-publication, .report-export-actions) {
     display: none !important;

@@ -94,3 +94,52 @@ jobs:
           curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 1 "$SMOKE_PEER_URL/api/health"
           SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 SMOKE_LIVE=1 node scripts/smoke.mjs "$BACKEND_URL"
           npm --prefix frontend run test:e2e
+
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      EXAM_WEB_PORT: '3079'
+      EXAM_PUBLIC_ORIGIN: http://127.0.0.1:3079
+      EXAM_ALLOW_LOCAL_HTTP: 'true'
+      ExamBootstrap__Email: compose-admin@exam-test.invalid
+      ExamBootstrap__Name: Test Yöneticisi
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Compose kurulumu, sınav akışı ve kalıcı giriş oturumu
+        run: |
+          export EXAM_DB_PASSWORD="$(openssl rand -hex 24)"
+          export EXAM_DB_SUPERUSER_PASSWORD="$(openssl rand -hex 24)"
+          export ExamBootstrap__Password="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$EXAM_DB_PASSWORD" "$EXAM_DB_SUPERUSER_PASSWORD" "$ExamBootstrap__Password"
+          export SMOKE_ADMIN_EMAIL="$ExamBootstrap__Email" SMOKE_ADMIN_PASSWORD="$ExamBootstrap__Password"
+          exam_compose=(docker compose -p exam-ci-stack -f compose.yaml -f compose.app.yaml)
+          exam_cookie_jar=$(mktemp)
+          exam_cleanup() {
+            exam_exit=$?
+            if [ "$exam_exit" -ne 0 ]; then "${exam_compose[@]}" logs --tail 65; fi
+            "${exam_compose[@]}" down --volumes --remove-orphans || true
+            rm -f "$exam_cookie_jar"
+          }
+          trap exam_cleanup EXIT
+
+          "${exam_compose[@]}" up -d --build --wait --wait-timeout 100
+          "${exam_compose[@]}" exec -T api sh -ec 'test "$(id -u)" -ne 0 && test "$(stat -c "%a:%u" /var/lib/exam/keys)" = "700:$(id -u)"'
+          "${exam_compose[@]}" exec -T web sh -ec 'test "$(id -u)" -ne 0'
+          curl --fail --silent --show-error --output /dev/null "$EXAM_PUBLIC_ORIGIN/"
+          curl --fail --silent --show-error "$EXAM_PUBLIC_ORIGIN/api/health"
+          SMOKE_FRESH_DB=1 SMOKE_LIVE=1 node scripts/smoke.mjs "$EXAM_PUBLIC_ORIGIN"
+
+          node -e 'process.stdout.write(JSON.stringify({email: process.env.SMOKE_ADMIN_EMAIL, password: process.env.SMOKE_ADMIN_PASSWORD}))' |
+            curl --fail --silent --show-error --output /dev/null --cookie-jar "$exam_cookie_jar" \
+              --header 'Content-Type: application/json' --header 'X-Exam-Request: 1' --data-binary @- "$EXAM_PUBLIC_ORIGIN/api/auth/login"
+          "${exam_compose[@]}" down
+          "${exam_compose[@]}" up -d --wait --wait-timeout 100
+          curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 1 "$EXAM_PUBLIC_ORIGIN/api/health"
+          curl --fail --silent --show-error --cookie "$exam_cookie_jar" "$EXAM_PUBLIC_ORIGIN/api/auth/me" |
+            jq --exit-status --arg email "$SMOKE_ADMIN_EMAIL" '.email == $email and .role == "admin"'

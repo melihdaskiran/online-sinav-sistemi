@@ -16,7 +16,28 @@ Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir 
 
 ## Kurulum
 
-Gereksinimler [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), [Node.js 22 veya 24 LTS](https://nodejs.org/), npm ve PostgreSQL 17. Yerel veritabanı için Docker Compose kullanabilirsiniz. Uygulama başladığında ilk yönetici dışında kullanıcı, soru veya sınav kaydı oluşturmaz.
+Uygulama Docker Compose v2.24.4 veya daha yenisiyle birlikte başlatılabilir. Servisleri doğrudan çalıştırmak için [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), [Node.js 22 veya 24 LTS](https://nodejs.org/), npm ve PostgreSQL 17 gerekir. Uygulama ilk başlatmada yalnızca yönetici hesabını oluşturur.
+
+### Uygulamayı Docker Compose ile başlatma
+
+`compose.app.yaml`, PostgreSQL yapılandırmasına API ve web servislerini ekler. Aşağıdaki örnek ayrı bir `online-sinav-stack` Compose projesi başlatır. Sonraki çalıştırmalarda aynı proje adını ve veritabanı parolalarını kullanın.
+
+~~~bash
+umask 077
+export EXAM_DB_PASSWORD="$(openssl rand -hex 24)"
+export EXAM_DB_SUPERUSER_PASSWORD="$(openssl rand -hex 24)"
+export ExamBootstrap__Email='yonetici@kurumunuz.example'
+export ExamBootstrap__Name='Sistem Yöneticisi'
+read -rsp 'İlk yönetici parolası: ' ExamBootstrap__Password
+printf '\n'
+export ExamBootstrap__Password
+docker compose -p online-sinav-stack -f compose.yaml -f compose.app.yaml up -d --build --wait
+curl --fail http://127.0.0.1:3000/api/health
+~~~
+
+[127.0.0.1:3000](http://127.0.0.1:3000) üzerinden ilk yöneticiyle giriş yapın. Yalnızca web portu yerel makineye açılır. API ve veritabanı, konteynerler arasındaki bağlantıyı kullanır. PostgreSQL verisi `exam-db`, giriş çerezlerinin şifreleme anahtarları `exam-keys` adlı kalıcı volume’da saklanır. İlk açılıştan sonra bootstrap değişkenlerini kaldırabilirsiniz. `docker compose -p online-sinav-stack -f compose.yaml -f compose.app.yaml down` servisleri durdurur ve volume’ları korur.
+
+Yerel portu `EXAM_WEB_PORT` ile değiştirebilirsiniz. Kullanıcıların eriştiği bir HTTPS adresi için `EXAM_PUBLIC_ORIGIN` değerini o adrese, `EXAM_ALLOW_LOCAL_HTTP` değerini `false` olarak ayarlayın. HTTPS ters vekili web portuna yönlendirilir. Veritabanı parolalarını ve başlangıç bilgilerini gizli yapılandırmada saklayın.
 
 ### PostgreSQL
 
@@ -176,7 +197,7 @@ Bildirimler değişikliğin işlendiği API sürecinden gelir. Bağlantı kopars
 
 Sınav raporunda toplam oturum, tamamlanan oturum, ortalama, medyan, popülasyon standart sapması ve puan dağılımı bulunur. Puan ve soru istatistikleri, teslim edilen veya süresi dolan oturumları kullanır. Soru raporundaki doğru cevap oranı `doğru cevap / soruyu yanıtlayan kişi sayısı` ile hesaplanır. Soru açılışı ile kabul edilen cevap arasındaki süre, cevaplama süresinin sunucu tarafındaki yaklaşık ölçümüdür. Az sayıda cevapla oluşan oranlar ve süreler sınırlı yorumlanmalıdır. Sabit sınavda en az 20 tam oturum, birden fazla soru ve yeterli değişkenlik varsa soru puanı ile o soru çıkarılmış toplam puan arasındaki Pearson korelasyonu gösterilir. Örneklem sayısı raporda yer alır. Adaptif sınavda bu istatistik hesaplanmaz.
 
-Eğitmen kendi sınav raporunu **CSV indir** ile dışa aktarabilir. **PDF / Yazdır** ile sade rapor düzenini açıp tarayıcının yazdırma ekranında **PDF olarak kaydet** seçeneğini kullanabilir. Bu çıktılar özet ve madde istatistiklerini içerir.
+Recharts puan dağılımını öğrenci sayısına göre gösterir. Grafiğin altındaki tablo aynı sayıları klavyeyle okunabilir biçimde sunar. Eğitmen kendi sınav raporunu **CSV indir** veya **PDF indir** ile doğrudan alabilir. PDF özet, puan dağılımı ve madde istatistiklerini Türkçe karakter desteğiyle birden fazla sayfaya yerleştirir. **Yazdır** seçeneği raporun sade yazdırma görünümünü açar.
 
 ## API özeti
 

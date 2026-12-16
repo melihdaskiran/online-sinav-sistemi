@@ -269,7 +269,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
     }
 
-    public Task<SessionView> SaveAnswerAsync(
+    public Task<(SessionView Session, bool Completed)> SaveAnswerAsync(
         string studentId, string sessionId, SaveAnswerRequest request, CancellationToken cancellation)
     {
         var requestId = RequireText(request.RequestId, "İstek kimliği", 1, 100);
@@ -279,7 +279,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
             throw Invalid("Geçerli bir cevap seçeneği gerekir.");
         }
 
-        return store.WriteScopedAsync((state, now) =>
+        return store.WriteScopedAsync<(SessionView, bool)>((state, now) =>
         {
             var session = FindOwnedSession(state, studentId, sessionId);
             var exam = SessionExam(state, session);
@@ -290,11 +290,11 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
                 {
                     throw Conflict("İstek kimliği başka bir cevap için kullanıldı.");
                 }
-                return ToSessionView(session, exam);
+                return (ToSessionView(session, exam), false);
             }
             if (session.Status != "active")
             {
-                return ToSessionView(session, exam);
+                return (ToSessionView(session, exam), false);
             }
             if (CurrentQuestion(session, exam) is not { } question || question.Id != questionId)
             {
@@ -307,9 +307,17 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
 
             session.Answers.Add(new StudentAnswer(questionId, optionIndex, requestId,
                 optionIndex == question.CorrectIndex, Math.Max(0, (now - session.QuestionOpenedAt).TotalSeconds)));
-            session.AnswerDraft = null;
-            SelectNextQuestion(exam, session, now);
-            return ToSessionView(session, exam);
+            var completed = session.Answers.Count == exam.QuestionCount;
+            if (completed)
+            {
+                MarkSubmitted(session, now);
+            }
+            else
+            {
+                session.AnswerDraft = null;
+                SelectNextQuestion(exam, session, now);
+            }
+            return (ToSessionView(session, exam), completed);
         }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
     }
 
@@ -319,12 +327,17 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         var session = FindOwnedSession(state, studentId, sessionId);
         if (session.Status == "active")
         {
-            session.Status = "submitted";
-            session.CompletedAt = now;
-            session.AnswerDraft = null;
+            MarkSubmitted(session, now);
         }
         return ToSessionView(session, SessionExam(state, session));
     }, ExamStoreScope.ForStudentSession(studentId, sessionId), cancellation);
+
+    private static void MarkSubmitted(ExamSession session, DateTimeOffset now)
+    {
+        session.Status = "submitted";
+        session.CompletedAt = now;
+        session.AnswerDraft = null;
+    }
 
     public Task<string?> RecordEventAsync(
         string studentId, string sessionId, RecordEventRequest request, CancellationToken cancellation)

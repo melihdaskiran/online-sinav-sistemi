@@ -12,7 +12,7 @@
 | Eğitmen | Dersleri ve konuları yönetir, soru bankasındaki soruları düzenler veya arşivler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci grupları oluşturur, katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
 | Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder ve yayımlanınca sonucunu görür. |
 
-Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Öğrenci teslimi onayladığında veya süre bittiğinde sonuç hesaplanır.
+Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Son cevap kaydedildiğinde oturum otomatik teslim edilir. Öğrenci erken teslimi de onaylayabilir. Süre dolduğunda sunucu oturumu kapatır.
 
 ## Kurulum
 
@@ -158,7 +158,7 @@ Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konul
 
 API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bitişini belirler. Arayüzdeki sayaç bu zamanın görsel karşılığıdır. Yeniden bağlanan öğrenci aynı oturuma döner. Her cevap bir istek kimliği taşır. Aynı isteğin tekrarı ikinci bir cevap üretmez. Soru kimliği oturumun o anki sorusuyla eşleşmelidir. Sınavın ham puanı, doğru cevap sayısının toplam soru sayısına oranının 100 ile çarpılmasıyla hesaplanır. Boş kalan sorular sıfır puan getirir.
 
-Öğrenci şık seçtiğinde seçim, o sorunun cevap taslağı olarak PostgreSQL’e otomatik kaydedilir. Kaydedilen taslak sayfa yenilendiğinde veya öğrenci yeniden giriş yaptığında geri gelir. Öğrenci **Kaydet ve ilerle** veya **Yanıtı kaydet** düğmesine basana kadar şıkkını değiştirebilir. Kesinleşen cevap puanlamaya katılır ve adaptif sınavda sonraki sorunun seçimini belirler. Sınav teslim edildiğinde veya süresi dolduğunda onaylanmamış taslak temizlenir ve soru boş sayılır.
+Öğrenci şık seçtiğinde seçim, o sorunun cevap taslağı olarak PostgreSQL’e otomatik kaydedilir. Kaydedilen taslak sayfa yenilendiğinde veya öğrenci yeniden giriş yaptığında geri gelir. Öğrenci **Kaydet ve ilerle** veya son soruda **Kaydet ve teslim et** düğmesine basana kadar şıkkını değiştirebilir. Kesinleşen cevap puanlamaya katılır ve adaptif sınavda sonraki sorunun seçimini belirler. Son cevabın kaydı ve oturumun kapanması aynı veritabanı işleminde tamamlanır. Erken teslim veya süre dolumu onaylanmamış taslağı temizler ve ilgili soru boş sayılır.
 
 Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta `answerDraft` alanı içinde soru kimliğini, seçeneği ve sürümü döndürür. Aynı şıkkın tekrar gönderilmesi yeni bir sürüm oluşturmaz. Eski sürümle farklı şıkkı yazma isteğine HTTP 409 döner. İstemci, geçerli oturumu yeniden okuyarak güncel seçimi görebilir.
 
@@ -233,8 +233,8 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `PATCH /exams/{id}/results-publication` | Eğitmen | Kapanmış sınavın sonuçlarını yayımla |
 | `POST /exams/{id}/sessions` · `GET /sessions/{id}` | Öğrenci | Oturum başlat, sürdür veya getir |
 | `PUT /sessions/{id}/answer-draft` | Öğrenci | Geçerli sorunun seçimini `questionId`, `optionIndex` ve `expectedVersion` ile taslak olarak kaydet |
-| `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kesinleştir |
-| `POST /sessions/{id}/submit` | Öğrenci | Sınavı teslim et |
+| `POST /sessions/{id}/answers` | Öğrenci | Geçerli sorunun cevabını kesinleştir. Son cevapta sınavı teslim et. |
+| `POST /sessions/{id}/submit` | Öğrenci | Sınavı elle teslim et veya tamamlanmış oturumu getir |
 | `POST /sessions/{id}/heartbeat` | Öğrenci | Kendi aktif sınav oturumunun etkinliğini bildir |
 | `/api/live-exams` | Eğitmen | SignalR ile kendi sınavındaki değişikliklerin sinyalini al |
 | `POST /sessions/{id}/events` | Öğrenci | Tarayıcı olayı kaydet |
@@ -336,6 +336,8 @@ k6 run scripts/load-exams.js
 ~~~
 
 Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Her çalıştırma için donanımı, veri setini ve girişin ölçüme dâhil olup olmadığını kaydedin. Tek kaynaktan bir API örneğine eşzamanlı giriş yapıldığında kaynak bazlı giriş sınırı `cold` sonucuna yansır.
+
+Güncel yük betiği, son cevap yanıtında oturumun teslim edildiğini doğrular. Aşağıdaki tarihli ölçümler, ilgili sürümlerde kullanılan ayrı teslim isteğini de içerir.
 
 Linux üzerinde tek ve iki kaynaklı `cold` senaryolarını karşılaştırmak için yalıtılmış yerel API’ye doğrudan bağlanın. Her senaryo için temiz sınav oturumları, yeni başlatılmış API örneği ve `LOAD_AUTH_MODE=cold` ile hazırlanmış test hesapları kullanın. `--local-ips`, k6 istemcilerinin TCP kaynak adreslerini belirler. Aşağıdaki iki komutu ayrı test durumu hazırlayarak çalıştırın.
 

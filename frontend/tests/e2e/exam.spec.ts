@@ -131,12 +131,21 @@ test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavye
   await page.keyboard.press("Tab");
   await expect(firstOption).toBeFocused();
   await page.keyboard.press("Space");
-  await page.getByRole("button", { name: "Yanıtı kaydet", exact: true }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Yanıtların kaydedildi" })).toBeFocused();
-  await page.getByRole("button", { name: "Sınavı gönder", exact: true }).press("Enter");
+  const answersUrl = `/api/sessions/${replay.id}/answers`;
+  let finalAnswer: unknown;
+  await page.route(`**${answersUrl}`, async (route) => {
+    finalAnswer = route.request().postDataJSON();
+    expect((await route.fetch()).status()).toBe(200);
+    await route.abort("failed");
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Kaydet ve teslim et", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Sınav tamamlandı" })).toBeFocused();
+  expect(finalAnswer).toBeDefined();
   const submitted = await json<Session>(await page.request.get(`/api/sessions/${replay.id}`));
   expect(submitted).toMatchObject({ status: "submitted", answeredCount: 2, result: null });
+  expect(await json<Session>(await page.request.post(answersUrl, {
+    headers: examHeaders, data: finalAnswer,
+  }))).toEqual(submitted);
 });
 
 test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve yanıtı bir kez kesinleştirir", async ({ page, playwright, request, baseURL }) => {
@@ -225,6 +234,14 @@ test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve y
   expect(replay.answeredCount).toBe(1);
   expect(replay.currentQuestion?.prompt).toBe(nextPrompt);
   expect(replay.answerDraft).toBeUndefined();
+
+  await page.getByRole("button", { name: "Sınavı bitir…", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Sınavı erken bitir?", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Sınavı gönder", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Sınav tamamlandı", exact: true })).toBeFocused();
+  expect(await json<Session>(await page.request.get(sessionUrl))).toMatchObject({
+    status: "submitted", answeredCount: 1, result: null,
+  });
 });
 
 test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav sorusu korunur", async ({ page, request, playwright, baseURL }) => {

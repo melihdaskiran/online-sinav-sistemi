@@ -304,8 +304,16 @@ sessions.MapGet("", (string sessionId, ClaimsPrincipal user, ExamService service
 sessions.MapPut("/answer-draft", (string sessionId, SaveAnswerDraftRequest request, ClaimsPrincipal user,
     ExamService service, CancellationToken cancellation) =>
     service.SaveAnswerDraftAsync(UserId(user), sessionId, request, cancellation)).RequireAuthorization(ExamRoles.Student);
-sessions.MapPost("/answers", (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
-    service.SaveAnswerAsync(UserId(user), sessionId, request, cancellation)).RequireAuthorization(ExamRoles.Student);
+sessions.MapPost("/answers", async (string sessionId, SaveAnswerRequest request, ClaimsPrincipal user,
+    ExamService service, ExamLiveUpdates live, CancellationToken cancellation) =>
+{
+    var (session, completed) = await service.SaveAnswerAsync(UserId(user), sessionId, request, cancellation);
+    if (completed)
+    {
+        live.Publish(session.ExamId);
+    }
+    return session;
+}).RequireAuthorization(ExamRoles.Student);
 sessions.MapPost("/submit", async (string sessionId, ClaimsPrincipal user, ExamService service, ExamLiveUpdates live, CancellationToken cancellation) =>
 {
     var session = await service.SubmitSessionAsync(UserId(user), sessionId, cancellation);

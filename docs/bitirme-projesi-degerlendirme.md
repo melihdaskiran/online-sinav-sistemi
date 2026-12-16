@@ -7,7 +7,7 @@ Proje, çevrimiçi çoktan seçmeli sınav hazırlama, uygulama ve değerlendirm
 | Önerilen bileşen | Gerçeklenen işlev |
 | --- | --- |
 | Rol ve içerik yönetimi | Yönetici hesapları açar ve yönetir. Eğitmen ders, konu, soru bankası, öğrenci grubu ve sınav ataması yapabilir. Öğrenci kendi atamalarını ve yayımlanmış sonuçlarını görür. |
-| Sınav ve veri bütünlüğü | Sunucu başlangıç ve bitiş zamanını doğrular. Her öğrenci için sınav başına bir oturum tutulur. Seçilen şık otomatik olarak cevap taslağına yazılır ve sayfa yenilenince geri gelir. Cevap onaylandığında kesinleşir. Aynı kesinleştirme isteğinin tekrar gönderilmesi yeni kayıt üretmez. Sınav oluşturulurken soru havuzu kopyalanır, böylece soru bankasındaki sonraki değişiklikler mevcut sınavları etkilemez. |
+| Sınav ve veri bütünlüğü | Sunucu başlangıç ve bitiş zamanını doğrular. Her öğrenci için sınav başına bir oturum tutulur. Seçilen şık otomatik olarak cevap taslağına yazılır ve sayfa yenilenince geri gelir. Son cevap kesinleştiğinde oturum aynı işlemde teslim edilir. Aynı kesinleştirme isteğinin tekrar gönderilmesi yeni kayıt üretmez. Soru havuzu sınav oluşturulurken kopyalanarak mevcut sınav için korunur. |
 | Risk incelemesi | Eğitmen oturum durumunu, risk puanını, zaman damgalı olayları ve inceleme durumunu görür. Bağlantının geri gelmesi ayrı bir teknik olay olarak raporlanır ve puan ağırlığı sıfırdır. |
 | Adaptif seçim | İlk hedef orta zorluktur. Önceki cevaba göre hedef bir basamak değişir. Konu kotaları ve daha önce gösterilen sorular seçimde dikkate alınır. Hedef zorluk için soru kalmadığında en yakın uygun düzey kullanılır. |
 | Raporlama | Katılım, puan dağılımı, ortalama, medyan ve standart sapma ile madde doğru cevap oranı, ayırt edicilik ve cevap süreleri raporlanır. CSV ve Türkçe karakterleri destekleyen çok sayfalı PDF doğrudan indirilir. |
@@ -17,6 +17,12 @@ Next.js arayüzü aynı kaynak üzerinden ASP.NET Core Minimal API’ye erişir.
 Oturum açma çerezindeki kayıt sunucuda doğrulanır. Sunucu rol ve kayıt sahipliğini denetler. Aynı öğrencinin sınav işlemleri iki API örneğine ulaşsa da PostgreSQL işlem kilidiyle sıraya alınır. Farklı öğrencilerin işlemleri paralel ilerler. PostgreSQL tekillik kısıtları, yinelenen oturum ve cevap kayıtlarını ayrıca önler. [Mimari ve sınav kuralları](../README.md#mimari)
 
 Sınav verilerini kurumun belirleyebileceği süre boyunca saklamak için bir temizleme işi eklendi. Önizleme modu uygun sınav ve bağlı kayıtları toplam olarak sayar. Silme modu, sonuçları yayımlanmış ve tüm oturumları tamamlanmış eski sınavları atama, cevap ve risk olaylarıyla birlikte tek PostgreSQL işleminde kaldırır. Uygulama varsayılan olarak silme yapmaz. [Sınav verisi saklama ayarları](../README.md#sınav-verisi-saklama)
+
+### Öneri raporundaki tasarım kararları
+
+- **Kimlik doğrulama (§3.2).** ASP.NET Core Identity'nin parola özetleyicisi, ASP.NET Core çerez doğrulaması ve PostgreSQL oturum kayıtları birlikte kullanılır. API, oturum çereziyle gelen isteklerde geçerli hesabı ve oturumu doğrular. Böylece hesap kapatıldığında ya da parola değiştiğinde mevcut oturumlar merkezi olarak iptal edilebilir. Rol ve kayıt sahipliği denetimleri API'de yürütülür. [Kimlik ve yetki denetimi](../backend/Exam.Api/Program.cs)
+- **Risk ve sonuç verileri (§3.2).** Risk puanı olaylardan, sınav puanı oturumun cevapları ile sınav oluşturulurken saklanan soru havuzundan hesaplanır. Tek kaynaktan hesaplama, ayrı puan tablolarını eşzamanlama ihtiyacını kaldırır. Oturum kaydında güncel inceleme durumu tutulur. Hesap işlemleri için ayrı bir denetim kaydı vardır. [İstatistik hesapları](../backend/Exam.Api/ExamStatistics.cs) · [Veri modeli](../backend/Exam.Api/Persistence/ExamDbContext.cs)
+- **Tarayıcı olayları (§2.2).** Sekme göstergesi Sayfa Görünürlüğü API'sine dayanır. Odağı sayfa içinde değiştiren klavye ve erişilebilirlik işlemleri kapsam dışında kalır. Tarayıcı bağlantının yeniden kurulduğunu bildirdiğinde sıfır ağırlıklı bir teknik olay yazılır. Kesinti başlangıcı ve süresi ölçüm kapsamı dışındadır. [Tarayıcı olayları](../frontend/src/app/exam-session.tsx)
 
 ## Algoritmaların değerlendirilmesi
 
@@ -82,5 +88,5 @@ Aynı iki kaynaklı deneyde, EF Core veri bağlamını havuzdan yeniden kullanan
 
 1. Yönetici iki test hesabı açar. Eğitmen ders, konu ve soru havuzu oluşturur, konu kotalı bir sınavı öğrenciye atar ve yayımlar.
 2. Öğrenci sınavı başlatır, bir şık seçer ve sayfayı yeniler. Aynı oturum açılır ve seçilen şık geri gelir. Öğrenci şıkkı onaylayarak ilerler. Bir tarayıcı olayı oluştuğunda eğitmen zaman çizelgesi ile risk puanını gösterir.
-3. Öğrenci sınavı teslim eder. Eğitmen soru istatistiklerini, puan dağılımını ve rapor çıktısını açar. Sonuç yayımı sonrasında öğrenci puanını kendi ekranında görür.
+3. Öğrenci son cevabı kaydeder ve sunucu oturumu otomatik teslim eder. Eğitmen soru istatistiklerini, puan dağılımını ve rapor çıktısını açar. Sonuç yayımı sonrasında öğrenci puanını kendi ekranında görür.
 4. Sunumda simülasyonun zorluk uzaklığı karşılaştırması, risk inceleme tablosu ve giriş dâhil yük testi birlikte gösterilir. Her tabloda örneklem ve test koşulları belirtilir.

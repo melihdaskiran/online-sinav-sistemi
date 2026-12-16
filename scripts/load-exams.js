@@ -59,7 +59,7 @@ const accounts = new SharedArray('sınava atanmış öğrenciler', () => {
 });
 
 const completedAttempts = new Rate('exam_attempt_completed');
-const routeMetrics = Object.fromEntries(['login', 'start', 'answer', 'submit'].map((route) => [route, {
+const routeMetrics = Object.fromEntries(['login', 'start', 'answer'].map((route) => [route, {
   latency: new Trend(`exam_${route}_duration`, true),
   failure: new Rate(`exam_${route}_failed`),
 }]));
@@ -153,8 +153,7 @@ export default function () {
       if (session.answeredCount !== index + 1) fail('Cevap kaydı beklenen sırada ilerlemedi.');
     }
 
-    const result = post(`/api/sessions/${id}/submit`, 'submit', undefined, cookie);
-    completed = result.status === 'submitted' && result.answeredCount === questionCount && result.result === null;
+    completed = session.status === 'submitted' && session.answeredCount === questionCount && session.result === null;
     if (!completed) fail('Sınav teslimi tamamlanamadı.');
   } finally {
     completedAttempts.add(completed);

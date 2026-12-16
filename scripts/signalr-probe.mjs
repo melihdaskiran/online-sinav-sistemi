@@ -52,7 +52,7 @@ async function watchExam(client, examId) {
   return completion;
 }
 
-export async function probeLiveExam({ baseUrl, examId, instructorCookie, otherInstructorCookie, startAttempt }) {
+export async function probeLiveExam({ baseUrl, examId, instructorCookie, otherInstructorCookie, changes }) {
   const instructor = await connect(baseUrl, instructorCookie);
   try {
     const owner = await watchExam(instructor, examId);
@@ -66,12 +66,14 @@ export async function probeLiveExam({ baseUrl, examId, instructorCookie, otherIn
       await otherInstructor.close().catch(() => {});
     }
 
-    await startAttempt();
-    const frames = await instructor.receive();
-    const notification = frames.find((frame) => frame.type === 1 && frame.target === 'ExamChanged');
-    assert.ok(notification, 'Sınavdaki değişiklik eğitmene bildirilmeli.');
-    assert.ok(Array.isArray(notification.arguments) && notification.arguments.length === 0,
-      'Canlı bildirim sınav veya öğrenci verisi taşımamalı.');
+    for (const change of changes) {
+      await change();
+      const frames = await instructor.receive();
+      const notification = frames.find((frame) => frame.type === 1 && frame.target === 'ExamChanged');
+      assert.ok(notification, 'Sınavdaki değişiklik eğitmene bildirilmeli.');
+      assert.ok(Array.isArray(notification.arguments) && notification.arguments.length === 0,
+        'Canlı bildirim sınav veya öğrenci verisi taşımamalı.');
+    }
   } finally {
     await instructor.close().catch(() => {});
   }

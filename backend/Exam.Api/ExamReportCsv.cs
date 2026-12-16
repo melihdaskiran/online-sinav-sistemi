@@ -5,7 +5,7 @@ namespace Exam.Api;
 
 internal static class ExamReportCsv
 {
-    public static byte[] Create(ExamReportView report)
+    public static byte[] Create(ExamReportSummaryView report)
     {
         var output = new StringBuilder("\uFEFF");
         Row(output, "Bölüm", "Gösterge", "Değer", "Yanıt sayısı", "Doğru yanıt oranı", "Ortalama süre (sn)", "Ayırt edicilik", "Ayırt edicilik örneklemi");

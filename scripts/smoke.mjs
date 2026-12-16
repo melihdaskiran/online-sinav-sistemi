@@ -21,7 +21,7 @@ if (peerUrl) {
 function client(origin = baseUrl) {
   let cookie;
 
-  const request = async (method, path, { body, headers, status = 200 } = {}) => {
+  const request = async (method, path, { body, headers, status = 200, expectRetryAfter = false } = {}) => {
     const url = new URL(path, origin);
     const response = await fetch(url, {
       method,
@@ -43,6 +43,12 @@ function client(origin = baseUrl) {
     const content = await response.text();
     const message = `${method} ${url.origin}${path} → ${response.status}`;
     assert.ok((Array.isArray(status) ? status : [status]).includes(response.status), message);
+    if (expectRetryAfter) {
+      const retryAfter = response.headers.get('retry-after');
+      assert.match(retryAfter ?? '', /^[1-9]\d*$/, 'Retry-After pozitif bir saniye değeri olmalı.');
+      assert.ok(Number(retryAfter) <= 60, 'Bekleme süresi limit penceresini aşmamalı.');
+      assert.match(content, new RegExp(`${retryAfter} saniye`), 'Yanıt mesajı aynı bekleme süresini göstermeli.');
+    }
 
     return content && response.headers.get('content-type')?.includes('json')
       ? JSON.parse(content)
@@ -362,8 +368,10 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
   assert.equal((await startExam(adaptive)).id, session.id);
   await instructor('GET', `/api/sessions/${session.id}`, { status: 403 });
   await student('GET', `/api/exams/${adaptive.id}/report`, { status: 403 });
+  await student('GET', `/api/exams/${adaptive.id}/report/summary`, { status: 403 });
   await otherStudent('GET', `/api/sessions/${session.id}`, { status: 404 });
   await otherInstructor('GET', `/api/exams/${adaptive.id}/report`, { status: 404 });
+  await otherInstructor('GET', `/api/exams/${adaptive.id}/report/summary`, { status: 404 });
 
   await step('Eşzamanlı giriş yalnızca farklı geçerli oturumlardan ve bir kez kaydediliyor', async () => {
     if (!peerStudent) await login(concurrentStudent, studentEmail, 'student');
@@ -453,6 +461,8 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
   assert.ok(Number.isFinite(Date.parse(result.completedAt)));
 
   const statistics = await report(adaptive);
+  const { attempts, ...summary } = statistics;
+  assert.deepEqual(await instructor('GET', `/api/exams/${adaptive.id}/report/summary`), summary);
   assert.equal(statistics.attemptCount, 1);
   assert.equal(statistics.completedCount, 1);
   assert.equal(statistics.mean, 50);
@@ -464,7 +474,7 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
   assert.deepEqual(answered.map(({ correctRate }) => correctRate > 0).sort(), [false, false, true, true]);
   assert.ok(answered.every(({ averageSeconds }) => Number.isFinite(averageSeconds) && averageSeconds >= 0));
 
-  const attempt = statistics.attempts.find(({ id }) => id === completed.id);
+  const attempt = attempts.find(({ id }) => id === completed.id);
   assert.equal(attempt?.riskScore, 30);
   assert.equal(attempt.reviewStatus, 'pending');
   assert.deepEqual(attempt.events.map(({ type }) => type).sort(), [
@@ -711,10 +721,14 @@ if (process.env.SMOKE_DEADLINE === '1') {
     const otherRequest = answerBody(getQuestion(other), true);
     const draft = { questionId: request.questionId, optionIndex: request.optionIndex, expectedVersion: 0 };
     assert.equal((await saveDraft(session, draft)).answerDraft?.version, 1);
+    await student('POST', `/api/sessions/${session.id}/events`, {
+      body: { eventId: randomUUID(), type: 'connection_restored' }, status: 204,
+    });
     const remaining = Math.max(Date.parse(session.deadline), Date.parse(other.deadline)) - Date.now();
     assert.ok(remaining > 0 && remaining <= 65_000);
     console.log('  Bir dakikalık sınav süresinin dolması bekleniyor.');
     await delay(remaining + 200);
+    assert.equal((await instructor('GET', `/api/exams/${timed.id}/report/summary`)).completedCount, 2);
     const [rejected, expired, otherExpired, statistics, lateDraft] = await Promise.all([
       answer(session, request, { actor: peerStudent ?? student }),
       student('GET', `/api/sessions/${session.id}`),
@@ -733,10 +747,10 @@ if (process.env.SMOKE_DEADLINE === '1') {
       await assertHiddenGrade(actor, attempt);
     }
     assert.equal(statistics.completedCount, 2);
-    for (const { status, score, events } of statistics.attempts) {
+    for (const { id, status, score, events } of statistics.attempts) {
       assert.equal(status, 'expired');
       assert.equal(score, 0);
-      assert.deepEqual(events, []);
+      assert.deepEqual(events.map(({ type }) => type), id === session.id ? ['connection_restored'] : []);
     }
   });
 }
@@ -768,7 +782,7 @@ await step('Tekrarlanan hatalı girişler sınırlandırılıyor', async () => {
   for (let attempt = 0; attempt < 8; attempt++) {
     await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 401 });
   }
-  await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 429 });
+  await anonymous('POST', '/api/auth/login', { body: { email, password }, status: 429, expectRetryAfter: true });
 });
 
 

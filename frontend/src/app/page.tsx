@@ -278,15 +278,31 @@ export default function Home() {
 
   useEffect(() => {
     const controller = new AbortController();
+    let mounted = true;
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 8_000);
     api<User>("/auth/me", { signal: controller.signal })
-      .then(setUser)
+      .then((account) => { if (mounted) setUser(account); })
       .catch((error) => {
-        if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 401)) {
+        if (!mounted) return;
+        if (timedOut) {
+          setIssue("Oturum kontrolü zaman aşımına uğradı. Giriş yapmayı tekrar deneyin.");
+        } else if (!(error instanceof ApiError && error.status === 401)) {
           setIssue(errorMessage(error));
         }
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
   }, []);
 
   if (loading) return <main className="loading-screen"><Brand dark /><p role="status">Oturum kontrol ediliyor…</p></main>;

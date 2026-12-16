@@ -1,12 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { api, errorMessage } from "./api";
 import { catalogTopics, type Course } from "./catalog";
-import { MutationFeedback, Panel, RequestFeedback, Table, useRequest, type FormState } from "./staff-ui";
+import { MutationFeedback, Panel, RequestFeedback, searchText, useRequest, type FormState } from "./staff-ui";
 
 const difficultyLabels = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const optionLetters = ["A", "B", "C", "D", "E", "F"];
+const emptyFilters = { query: "", scope: "", difficulty: "", archive: "" };
+const pageSize = 20;
 
 export type Question = {
   id: string;
@@ -98,7 +104,7 @@ function QuestionForm({ question, topics, onSaved, onCancel }: {
       {optionLetters.slice(0, optionCount).map((letter, index) => (
         <label key={letter} className="field">
           <span>{letter} seçeneği</span>
-          <input name="options" defaultValue={question?.options[index]} maxLength={200} required />
+          <Input name="options" defaultValue={question?.options[index]} maxLength={200} required />
         </label>
       ))}
       <label className="field">
@@ -111,10 +117,10 @@ function QuestionForm({ question, topics, onSaved, onCancel }: {
       </label>
       <MutationFeedback state={state} />
       <div className="button-row">
-        <button className="button button-primary" type="submit" disabled={state.pending}>
+        <Button type="submit" disabled={state.pending}>
           {state.pending ? "Kaydediliyor…" : question ? "Değişiklikleri kaydet" : "Soruyu ekle"}
-        </button>
-        {question && <button className="button button-secondary" type="button" onClick={onCancel} disabled={state.pending}>Vazgeç</button>}
+        </Button>
+        {question && <Button variant="outline" onClick={onCancel} disabled={state.pending}>Vazgeç</Button>}
       </div>
     </form>
   );
@@ -125,14 +131,56 @@ export function Questions() {
   const courses = useRequest<Course[]>("/courses");
   const [state, setState] = useState<FormState>({});
   const [editing, setEditing] = useState<Question | null>(null);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [page, setPage] = useState(1);
   const bankHeading = useRef<HTMLHeadingElement>(null);
+  const bankSearch = useRef<HTMLInputElement>(null);
+  const formHeading = useRef<HTMLHeadingElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
-  const topics = courses.data ? catalogTopics(courses.data) : [];
-  const topicLabels = new Map(topics.map(({ id, label }) => [id, label]));
+  const { topics, topicLabels, topicCourses } = useMemo(() => {
+    const topics = catalogTopics(courses.data ?? []);
+    const topicLabels = new Map(topics.map(({ id, label }) => [id, label]));
+    const topicCourses = new Map<string, string>();
+    for (const course of courses.data ?? []) {
+      for (const topic of course.topics) topicCourses.set(topic.id, course.id);
+    }
+    return { topics, topicLabels, topicCourses };
+  }, [courses.data]);
+  const indexedQuestions = useMemo(() => (questions.data ?? []).map((question) => {
+    const topicLabel = topicLabels.get(question.topicId ?? "") ?? question.topic;
+    return { question, topicLabel, search: searchText(`${question.prompt} ${topicLabel}`) };
+  }), [questions.data, topicLabels]);
+  const query = searchText(filters.query.trim());
+  const matches = indexedQuestions.filter(({ question, search }) => {
+    const topicId = question.topicId ?? "";
+    const courseId = topicCourses.get(topicId);
+    return search.includes(query)
+      && (!filters.scope || filters.scope === `course:${courseId}` || filters.scope === `topic:${topicId}`)
+      && (!filters.difficulty || question.difficulty === filters.difficulty)
+      && (!filters.archive || question.archived === (filters.archive === "archived"));
+  });
+  const pageCount = Math.max(1, Math.ceil(matches.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleQuestions = matches.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   useEffect(() => {
     if (!editing) editTrigger.current?.focus();
   }, [editing]);
+
+  function changeFilter(key: keyof typeof emptyFilters, value: string) {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPage(1);
+  }
+
+  function resetFilters() {
+    setFilters(emptyFilters);
+    setPage(1);
+  }
+
+  function changePage(next: number) {
+    setPage(next);
+    bankHeading.current?.focus();
+  }
 
   function refreshBank(message: string) {
     setState({ success: message });
@@ -156,55 +204,118 @@ export function Questions() {
   }
 
   return (
-    <div className="section-grid">
-      <Panel title={editing ? "Soruyu düzenle" : "Yeni soru"} description="İki ila altı seçenek girin ve doğru cevabı işaretleyin.">
-        {courses.data ? (
-          <QuestionForm key={editing?.id ?? "new"} question={editing} topics={topics} onSaved={() => {
-            editTrigger.current = null;
-            refreshBank(editing ? "Soru güncellendi." : "Soru havuza eklendi.");
-            setEditing(null);
-          }} onCancel={() => setEditing(null)} />
-        ) : <RequestFeedback {...courses} />}
-      </Panel>
-      <Panel title="Soru bankası" headingRef={bankHeading} description={questions.data ? `${questions.data.length} soru` : undefined}>
-        <MutationFeedback state={state} />
-        {questions.data ? (
-          questions.data.length ? (
-            <Table headings={["Soru", "Ders ve konu", "Zorluk", "Durum", "İşlemler"]}>
-              {questions.data.map((question) => {
-                const archiveLabel = question.archived ? "Arşivden çıkar" : "Arşivle";
-                return (
-                  <tr key={question.id}>
-                    <th scope="row">
-                      <details>
-                        <summary>{question.prompt}</summary>
-                        <ol type="A">
-                          {question.options.map((option, index) => (
-                            <li key={index}>{option}{index === question.correctIndex ? " (doğru)" : ""}</li>
-                          ))}
-                        </ol>
-                      </details>
-                    </th>
-                    <td>{topicLabels.get(question.topicId ?? "") ?? question.topic}</td>
-                    <td><span className="status-pill">{difficultyLabels[question.difficulty]}</span></td>
-                    <td><span className={`status-pill${question.archived ? "" : " status-open"}`}>{question.archived ? "Arşivde" : "Etkin"}</span></td>
-                    <td>
-                      <div className="form-grid">
-                        <button className="button button-secondary" type="button" disabled={!courses.data || state.pending || Boolean(editing)} aria-label={`${question.prompt}: Soruyu düzenle`} onClick={(event) => {
-                          editTrigger.current = event.currentTarget;
-                          setState({});
-                          setEditing(question);
-                        }}>Soruyu düzenle</button>
-                        <button className="button button-secondary" type="button" disabled={state.pending || Boolean(editing)} aria-label={`${question.prompt}: ${archiveLabel}`} onClick={() => void changeArchive(question)}>{archiveLabel}</button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </Table>
-          ) : <p className="empty-state">Soru bankası boş.</p>
-        ) : <RequestFeedback {...questions} />}
-      </Panel>
+    <div className="form-grid">
+      <header className="section-heading-row">
+        <div className="page-heading"><h1>Soru bankası</h1></div>
+        <Button disabled={Boolean(editing)} onClick={() => formHeading.current?.focus()}>
+          <Plus size={18} aria-hidden="true" /> Yeni soru
+        </Button>
+      </header>
+      <div className="section-grid">
+        <Panel title="Sorular" headingRef={bankHeading}>
+          <MutationFeedback state={state} />
+          {questions.data ? (
+            questions.data.length ? (
+              <div className="form-grid">
+                <div className="question-filters">
+                  <label className="field">
+                    <span>Soru ara</span>
+                    <Input ref={bankSearch} type="search" placeholder="Soru metni veya konu" value={filters.query}
+                      onChange={(event) => changeFilter("query", event.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Ders veya konu</span>
+                    <select value={filters.scope} onChange={(event) => changeFilter("scope", event.target.value)}>
+                      <option value="">Tüm ders ve konular</option>
+                      {courses.data?.map((course) => (
+                        <optgroup key={course.id} label={course.name}>
+                          <option value={`course:${course.id}`}>{course.name} · Tüm konular</option>
+                          {course.topics.map((topic) => <option key={topic.id} value={`topic:${topic.id}`}>{topic.name}</option>)}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Zorluk filtresi</span>
+                    <select value={filters.difficulty} onChange={(event) => changeFilter("difficulty", event.target.value)}>
+                      <option value="">Tüm zorluklar</option>
+                      {Object.entries(difficultyLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Arşiv durumu</span>
+                    <select value={filters.archive} onChange={(event) => changeFilter("archive", event.target.value)}>
+                      <option value="">Tüm durumlar</option>
+                      <option value="active">Etkin</option>
+                      <option value="archived">Arşivde</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="muted exam-list-count" role="status">
+                  {matches.length === questions.data.length ? `${matches.length} soru` : `${matches.length} / ${questions.data.length} soru`}
+                </p>
+                {visibleQuestions.length ? (
+                  <div className="exam-management-list">
+                    {visibleQuestions.map(({ question, topicLabel }) => {
+                      const archiveLabel = question.archived ? "Arşivden çıkar" : "Arşivle";
+                      return (
+                        <article key={question.id} className="managed-exam question-card" data-editing={editing?.id === question.id}>
+                          <h3>{question.prompt}</h3>
+                          <p className="muted">{topicLabel}</p>
+                          <div className="button-row">
+                            <Badge variant="info">{difficultyLabels[question.difficulty]}</Badge>
+                            <Badge variant={question.archived ? "secondary" : "success"}>{question.archived ? "Arşivde" : "Etkin"}</Badge>
+                          </div>
+                          <details>
+                            <summary>Seçenekler ve doğru cevap</summary>
+                            <ol type="A">
+                              {question.options.map((option, index) => (
+                                <li key={index}>{option}{index === question.correctIndex && <strong> (doğru)</strong>}</li>
+                              ))}
+                            </ol>
+                          </details>
+                          <div className="button-row">
+                            <Button variant="outline" size="compact" disabled={!courses.data || state.pending || Boolean(editing)}
+                              aria-label={`${question.prompt}: Soruyu düzenle`} onClick={(event) => {
+                                editTrigger.current = event.currentTarget;
+                                setState({});
+                                setEditing(question);
+                              }}>Soruyu düzenle</Button>
+                            <Button variant="ghost" size="compact" disabled={state.pending || Boolean(editing)}
+                              aria-label={`${question.prompt}: ${archiveLabel}`} onClick={() => void changeArchive(question)}>{archiveLabel}</Button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="question-empty">
+                    <p className="muted">Bu filtrelere uyan soru bulunamadı.</p>
+                    <Button variant="outline" onClick={() => { resetFilters(); bankSearch.current?.focus(); }}>Filtreleri temizle</Button>
+                  </div>
+                )}
+                {pageCount > 1 && (
+                  <nav className="question-pages" aria-label="Soru sayfaları">
+                    <Button variant="outline" size="compact" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>Önceki</Button>
+                    <span className="muted" role="status">{currentPage} / {pageCount}. sayfa</span>
+                    <Button variant="outline" size="compact" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>Sonraki</Button>
+                  </nav>
+                )}
+              </div>
+            ) : <p className="empty-state">Soru bankası boş.</p>
+          ) : <RequestFeedback {...questions} />}
+        </Panel>
+        <Panel title={editing ? "Soruyu düzenle" : "Yeni soru"} headingRef={formHeading} description="İki ila altı seçenek girin ve doğru cevabı işaretleyin.">
+          {courses.data ? (
+            <QuestionForm key={editing?.id ?? "new"} question={editing} topics={topics} onSaved={() => {
+              editTrigger.current = null;
+              if (!editing) resetFilters();
+              refreshBank(editing ? "Soru güncellendi." : "Soru havuza eklendi.");
+              setEditing(null);
+            }} onCancel={() => setEditing(null)} />
+          ) : <RequestFeedback {...courses} />}
+        </Panel>
+      </div>
     </div>
   );
 }

@@ -13,6 +13,26 @@
   --radius: 16px;
 }
 
+@theme inline {
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-navy: var(--navy);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-dark);
+  --color-primary-foreground: #ffffff;
+  --color-border: var(--line);
+  --color-input: #d9e2f1;
+  --color-ring: #6a94f0;
+  --color-muted-foreground: var(--muted);
+  --color-secondary: #edf1f8;
+  --color-secondary-foreground: #3b5174;
+  --color-accent: #e9efff;
+  --color-accent-foreground: #29488f;
+  --color-success: #e8f6ef;
+  --color-success-foreground: #196047;
+  --color-destructive: #a52b26;
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: var(--background); color: var(--ink); font: 15px/1.55 "Inter Variable", Inter, system-ui, sans-serif; }
 button, input, select, textarea { font: inherit; }
@@ -130,9 +150,54 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .form-grid :is(ul, ol) { list-style: revert; padding-left: 1.25rem; }
 .form-grid meter { max-width: 100%; }
 .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.exam-management-stats { margin-bottom: .35rem; }
+.exam-management-list { display: grid; gap: .7rem; }
+.exam-filters { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: .65rem; }
+.exam-list-count { font-size: .84rem; }
+.exam-management .empty-state .button { margin-top: .65rem; }
+.managed-exam { display: grid; gap: .48rem; min-width: 0; padding: .85rem; border: 1px solid var(--line); border-radius: 10px; }
+.managed-exam[data-editing=true] { border-color: #a8bce9; background: #f5f8ff; }
+.managed-exam header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .45rem; }
+.managed-exam h3 { min-width: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.managed-exam p, .managed-exam details { font-size: .84rem; overflow-wrap: anywhere; }
+.managed-exam .exam-schedule { margin: 0; }
+.managed-exam .button-row { margin-top: .15rem; }
+.question-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.question-card details { border-block: 1px solid var(--line); padding-block: .45rem; }
+.question-card details[open] summary { margin-bottom: .32rem; }
+.form-grid .question-card ol { list-style-type: upper-alpha; }
+.question-card li { padding: .12rem 0; }
+.question-empty, .question-pages { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; justify-content: space-between; }
+.exam-editor-header {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem;
+  border-bottom: 1px solid var(--line); padding: clamp(1rem, 3vw, 1.5rem);
+}
+.exam-editor-header p { margin-top: .35rem; overflow-wrap: anywhere; }
+.exam-editor-form { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.exam-editor-body { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: clamp(.8rem, 3vw, 1.5rem); }
+.exam-editor-footer { flex-shrink: 0; border-top: 1px solid var(--line); padding: .85rem clamp(1rem, 3vw, 1.5rem); }
+.exam-editor-footer .inline-alert { margin-top: 0; }
+.student-exam-filter { width: min(100%, 19rem); margin-bottom: .9rem; }
 .group-choices { display: grid; gap: .5rem; }
 .group-choices label { display: flex; align-items: baseline; gap: .42rem; overflow-wrap: anywhere; }
 .group-choices small { color: var(--muted); }
+.student-picker-count { color: var(--muted); font-size: .85rem; font-weight: 650; }
+.student-picker-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .45rem .7rem; }
+.student-picker-actions p, .student-picker-hint { font-size: .83rem; }
+.form-grid :is(.student-picker-results, .student-picker-selected) {
+  list-style: none; padding: 0; margin: 0; max-height: 15rem; overflow: auto;
+  border: 1px solid var(--line); border-radius: 9px;
+}
+.student-picker :is(.student-picker-results, .student-picker-selected) li + li { border-top: 1px solid var(--line); }
+.student-picker-results label, .student-picker-selected li {
+  display: flex; align-items: center; gap: .65rem; min-height: 44px; padding: .44rem .65rem; overflow-wrap: anywhere;
+}
+.student-picker-results label { cursor: pointer; }
+.student-picker-results label:hover { background: #f2f6ff; }
+.student-picker-results label:has(input:disabled) { cursor: default; }
+.student-picker-results label > span, .student-picker-selected li > span { flex: 1; min-width: 0; font-size: .85rem; }
+.student-picker-results input { flex-shrink: 0; }
+.student-picker-results small { display: block; color: var(--muted); font-size: .76rem; }
 .group-members { min-width: 0; overflow-wrap: anywhere; }
 .group-members li { margin-top: .3rem; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: .8rem; }
@@ -222,6 +287,10 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
   .login-illustration, .login-footer { display: none; }
 }
 @media (max-width: 520px) {
+  .exam-filters { grid-template-columns: minmax(0, 1fr); }
+  .question-filters { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .student-picker { padding-inline: .62rem; }
+  .student-picker-results label { flex-wrap: wrap; }
   .topbar-context span, .topbar-context i, .topbar-user-text small { display: none; }
   .topbar-user-text strong { max-width: 140px; }
   .topbar-avatar { width: 31px; height: 31px; flex-basis: 31px; }
@@ -240,6 +309,48 @@ input[type=radio], input[type=checkbox], progress, meter { accent-color: var(--p
 .report-export-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
 .report-live-status .status-pill { white-space: normal; }
 .report-print-title { display: none; }
+.report-questions { container-type: inline-size; }
+.report-question-table { table-layout: fixed; overflow-wrap: anywhere; }
+.report-question-table thead th { white-space: normal; }
+.report-question-table thead th:first-child { width: 40%; }
+.report-question-label { display: none; }
+@media screen {
+  @container (max-width: 38rem) {
+    .report-question-table { display: block; }
+    .report-question-table thead {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      white-space: nowrap; overflow: hidden; clip-path: inset(50%);
+    }
+    .report-question-table tbody { display: grid; gap: .65rem; }
+    .report-question-table tbody tr {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem;
+      padding: .8rem; border: 1px solid var(--line); border-radius: 10px;
+    }
+    .report-question-table tbody tr > * { display: block; padding: 0; border: 0; }
+    .report-question-table.data-table tbody th {
+      grid-column: 1 / -1; padding-bottom: .55rem; border-bottom: 1px solid var(--line);
+    }
+    .report-question-label { display: block; color: var(--muted); font-size: .76rem; font-weight: 650; }
+  }
+}
+.risk-review, .risk-attempt { display: grid; gap: .65rem; min-width: 0; }
+.risk-filters { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; align-items: end; gap: .65rem; }
+.risk-scored-filter { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
+.risk-results, .risk-attempt header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem .7rem; }
+.form-grid .risk-attempt-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); align-items: start;
+  gap: .65rem; list-style: none; margin: 0; padding: 0;
+}
+.risk-attempt { border: 1px solid var(--line); border-radius: 10px; padding: .85rem; overflow-wrap: anywhere; }
+.risk-attempt h3 { font-size: 1rem; }
+.risk-attempt > p, .risk-attempt details { font-size: .85rem; }
+.risk-attempt details { border-block: 1px solid var(--line); }
+.risk-attempt summary { min-height: 44px; padding-block: .65rem; }
+.risk-attempt details ul { margin-bottom: .65rem; }
+.risk-attempt > button { justify-self: start; }
+@media (max-width: 680px) {
+  .risk-filters { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+}
 
 @media print {
   .grade-distribution-chart { display: none; }

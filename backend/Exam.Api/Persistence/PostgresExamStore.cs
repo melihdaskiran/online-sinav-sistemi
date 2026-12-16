@@ -256,10 +256,13 @@ internal sealed class PostgresExamStore : IExamStore
                 return (actor, exams, sessions);
             }
             case ExamStoreScope.Target.InstructorReport:
+            case ExamStoreScope.Target.InstructorReportSummary:
             {
                 var exams = db.Exams.Where(exam => exam.Id == resourceId && exam.InstructorId == actorId);
                 var sessions = db.Sessions.Where(session => exams.Any(exam => exam.Id == session.ExamId));
-                var users = db.Users.Where(user => user.Id == actorId || sessions.Any(session => session.StudentId == user.Id));
+                var users = scope.Kind == ExamStoreScope.Target.InstructorReport
+                    ? db.Users.Where(user => user.Id == actorId || sessions.Any(session => session.StudentId == user.Id))
+                    : actor;
                 return (users, exams, sessions);
             }
             case ExamStoreScope.Target.InstructorSession:

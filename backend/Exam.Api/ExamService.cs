@@ -400,6 +400,14 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         return ExamStatistics.Create(exam, sessions, state.Users);
     }, ExamStoreScope.ForInstructorReport(instructorId, examId), cancellation);
 
+    public Task<ExamReportSummaryView> GetReportSummaryAsync(
+        string instructorId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
+    {
+        var exam = FindOwnedExam(state, instructorId, examId);
+        var sessions = state.Sessions.Where(session => session.ExamId == examId).ToArray();
+        return ExamStatistics.CreateSummary(exam, sessions);
+    }, ExamStoreScope.ForInstructorReportSummary(instructorId, examId), cancellation);
+
     internal static ResultView CalculateResult(ExamSession session, ExamDefinition exam)
     {
         var correctCount = session.Answers.Count(answer => answer.Correct);
@@ -566,7 +574,8 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
     private static ApiError Conflict(string message) => new(409, message);
 }
 
-internal sealed class ApiError(int statusCode, string message) : Exception(message)
+internal sealed class ApiError(int statusCode, string message, TimeSpan? retryAfter = null) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

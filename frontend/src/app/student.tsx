@@ -41,6 +41,9 @@ const availabilityLabel = {
   completed: "Tamamlandı",
 };
 
+const examStatusOrder: Record<Exam["availability"], number> = { in_progress: 0, open: 1, upcoming: 2, completed: 3, closed: 4 };
+type ExamFilter = "all" | "joinable" | "upcoming" | "completed" | "closed";
+
 function isJoinable(exam: Exam) {
   return exam.availability === "open" || exam.availability === "in_progress";
 }
@@ -59,6 +62,7 @@ export function Student({ userId, name, section, onSection }: {
   const [revision, setRevision] = useState(0);
   const [startingId, setStartingId] = useState("");
   const [issue, setIssue] = useState("");
+  const [examFilter, setExamFilter] = useState<ExamFilter>("all");
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const [nextExams, nextResults] = await Promise.all([
@@ -187,6 +191,15 @@ export function Student({ userId, name, section, onSection }: {
   const resultsByExam = new Map(results.map((result) => [result.examId, result]));
   const openCount = exams.filter(isJoinable).length;
   const completedCount = exams.filter((exam) => exam.availability === "completed").length;
+  const visibleExams = exams
+    .filter((exam) => examFilter === "all" || (examFilter === "joinable" ? isJoinable(exam) : exam.availability === examFilter))
+    .sort((first, second) => {
+      const statusOrder = examStatusOrder[first.availability] - examStatusOrder[second.availability];
+      if (statusOrder !== 0) return statusOrder;
+      if (first.availability === "upcoming") return (first.opensAt ?? "").localeCompare(second.opensAt ?? "");
+      if (isJoinable(first)) return (first.closesAt ?? "").localeCompare(second.closesAt ?? "");
+      return (second.closesAt ?? "").localeCompare(first.closesAt ?? "");
+    });
   const firstName = name.trim().split(/\s+/)[0];
 
   return (
@@ -212,8 +225,23 @@ export function Student({ userId, name, section, onSection }: {
         </header>
         {loading && <p className="content-panel empty-state" role="status">Sınavlar yükleniyor…</p>}
         {!loading && !issue && exams.length === 0 && <p className="content-panel empty-state">Henüz sana atanmış ve yayımlanmış bir sınav yok.</p>}
+        {exams.length > 0 && (
+          <label className="field student-exam-filter">
+            <span>Sınavları filtrele</span>
+            <select value={examFilter} onChange={(event) => setExamFilter(event.target.value as ExamFilter)}>
+              <option value="all">Tüm sınavlar</option>
+              <option value="joinable">Katılabileceklerim</option>
+              <option value="upcoming">Yaklaşan</option>
+              <option value="completed">Tamamlanan</option>
+              <option value="closed">Katılımı kapanan</option>
+            </select>
+          </label>
+        )}
+        {!loading && !issue && exams.length > 0 && visibleExams.length === 0 && (
+          <p className="content-panel empty-state" role="status">Bu durumda bir sınavın yok.</p>
+        )}
         <div className="exam-grid">
-          {exams.map((exam) => {
+          {visibleExams.map((exam) => {
             const complete = exam.availability === "completed";
             const joinable = isJoinable(exam);
             const ongoing = exam.availability === "in_progress";

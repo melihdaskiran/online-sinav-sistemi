@@ -1,0 +1,16 @@
+{$EXAM_PUBLIC_ORIGIN} {
+	bind {$EXAM_EDGE_BIND:127.0.0.1}
+
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:{$EXAM_API_PORT:5000} {
+			header_up X-Exam-Client-IP {http.request.remote.host}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:{$EXAM_UI_PORT:3000} {
+			header_up -X-Exam-Client-IP
+		}
+	}
+}

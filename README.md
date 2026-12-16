@@ -39,6 +39,16 @@ curl --fail http://127.0.0.1:3000/api/health
 
 Yerel portu `EXAM_WEB_PORT` ile değiştirebilirsiniz. Kullanıcıların eriştiği bir HTTPS adresi için `EXAM_PUBLIC_ORIGIN` değerini o adrese, `EXAM_ALLOW_LOCAL_HTTP` değerini `false` olarak ayarlayın. HTTPS ters vekili web portuna yönlendirilir. Veritabanı parolalarını ve başlangıç bilgilerini gizli yapılandırmada saklayın.
 
+### Aynı sunucuda Caddy ile HTTPS
+
+Uygulama süreçleri aynı Linux sunucusunda çalışıyorsa [Caddy yapılandırması](deploy/Caddyfile), `/api` isteklerini doğrudan API’ye ve diğer istekleri Next.js’e iletir. Caddy, giriş sınırı için istemci adresini TCP bağlantısından alır ve `X-Exam-Client-IP` başlığını bu değerle yazar.
+
+1. API ve Next.js’i yalnızca loopback üzerinde çalıştırın. Varsayılan portlar sırasıyla 5000 ve 3000’dir. Dış erişimi Caddy üzerinden sağlayın. Bu düzende Caddy, istemcilerin doğrudan bağlandığı ağ sınırıdır.
+2. API sürecinde `ExamSecurity__PublicOrigin` değerini kullanıcıların açacağı HTTPS adresine, `ExamSecurity__AllowInsecureHttp` değerini `false` ve `ExamSecurity__TrustedClientProxy` değerini `127.0.0.1` olarak ayarlayın.
+3. Caddy sürecinde aynı HTTPS adresini `EXAM_PUBLIC_ORIGIN` olarak tanımlayın. `EXAM_EDGE_BIND` değerini istemcileri kabul eden ağ arayüzüne ayarlayın. Varsayılan değer `127.0.0.1`’dir. Gerekirse `EXAM_API_PORT` ve `EXAM_UI_PORT` değerlerini değiştirin. Yapılandırmayı `caddy validate --config deploy/Caddyfile --adapter caddyfile` ile kontrol edin, ardından `caddy run --config deploy/Caddyfile --adapter caddyfile` ile başlatın.
+
+Özel istemci adresi başlığı yalnızca yapılandırılan loopback eşinden kabul edilir. `ExamSecurity__TrustedClientProxy` ayarsızken API, bağlantının kendi adresini kullanır. Normal Next.js yönlendirmesinde bu ayarı boş bırakın. Caddy’nin önünde başka bir ağ vekili varsa, giriş sınırı Caddy’nin gördüğü bağlantı adresine uygulanır. Aynı ağ çıkışını paylaşan istemciler de aynı kaynak sınırını paylaşır. Hesap ve kaynak başına mevcut giriş sınırları korunur.
+
 ### PostgreSQL
 
 İlk kurulumda proje kökünde bir terminal açın. Sonraki başlatmalarda aynı Compose projesini ve aynı parolaları kullanın.
@@ -230,6 +240,7 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /sessions/{id}/events` | Öğrenci | Tarayıcı olayı kaydet |
 | `GET /results` | Öğrenci | Kendi sonuçlarını listele |
 | `GET /exams/{id}/report` · `PATCH /sessions/{id}/review` | Eğitmen | Kendi sınavının raporunu gör ve oturum inceleme durumunu güncelle |
+| `GET /exams/{id}/report/summary` | Eğitmen | Kendi sınavının puan dağılımını, özetini ve soru istatistiklerini al |
 | `GET /exams/{id}/report.csv` | Eğitmen | Kendi sınavının özet ve soru istatistiklerini dışa aktar |
 
 ## Sınav verisi saklama
@@ -244,6 +255,30 @@ export ExamRetention__Days=365
 365 gün örnek bir değerdir. `dry-run` ve `apply` için pozitif gün sayısı gerekir. Sonuçları yayımlanmış bir sınavın kapsam içine girmesi için kapanışı, sonuç yayımı, oturumların tamamlanma zamanı ve oturum sürelerinin bitişi saklama sınırında veya öncesinde olmalıdır. Bir sınavın kaydı, atamaları, oturumları, cevapları ve risk olayları PostgreSQL’de tek işlemde silinir. Böylece öğrenci sonucu ve eğitmen raporu birlikte kaldırılır. Soru bankası, dersler, konular, hesaplar ve hesap işlem geçmişi bu işin kapsamı dışındadır.
 
 Doğrulama sonrasında silmeyi uygulamak için `ExamRetention__Mode=apply` ayarlanır ve API yeniden başlatılır. Bu mod başlangıçta ve sonraki günlük kontrollerde en fazla 100 uygun sınavı işler. Birden fazla API örneği aynı veritabanını kullanıyorsa işlemler PostgreSQL kilidiyle sıraya alınır. Yedeklerin saklama ve silme süresi ayrıca işletim politikasında tanımlanmalıdır.
+
+## PostgreSQL yedeği ve geri yükleme provası
+
+Proje kökünde Node.js ve PostgreSQL istemci araçları (`pg_dump`, `pg_restore`, `createdb`) ile çalıştırın. PostgreSQL 17 için 17 uyumlu istemcileri kullanın. Arşivi Git dışında, yalnızca yedek operatörüne açık bir dizinde tutun. Bağlantı için libpq ortam değişkenlerini ve izinleri `0600` olan bir parola dosyasını kullanın.
+
+~~~bash
+export PGHOST=127.0.0.1 PGPORT=55432 PGUSER=exam
+export PGPASSFILE="$HOME/.config/exam/pgpass"
+exam_backup_dir="$HOME/.local/share/exam-backups"
+mkdir -p -m 700 "$exam_backup_dir"
+exam_archive="$exam_backup_dir/exam-$(date -u +%Y%m%dT%H%M%SZ).dump"
+node scripts/postgres-backup.mjs create exam "$exam_archive"
+~~~
+
+Betik arşivin tümünü okuduktan sonra son dosya adını oluşturur. Aynı yol tekrar kullanılırsa işlem hata verir ve eski dosya korunur. Arşiv, sınav cevapları ve parola özetleri içerir. Düzenli alım saatini ve saklama süresini kurum politikasına göre belirleyin, betik hatalarını izleyin ve şifreli bir kopyayı ayrı bir ortamda tutun. PostgreSQL kullanıcıları ve Data Protection anahtarları bu arşivin kapsamı dışındadır. Mevcut giriş çerezlerinin geçerli kalması gerekiyorsa `exam-keys` volume’unu veya yapılandırılmış anahtar dizinini ayrı ve şifreli saklayın.
+
+Yalnızca kaynağını doğruladığınız arşivleri geri yükleyin. Prova için veritabanı oluşturma yetkili bir test rolü ve ayrı bir PostgreSQL sunucusu kullanın. Örnekte prova sunucusu 55434 portunda çalışır. Parola dosyasında prova rolünün hem `postgres` bakım veritabanı hem de yeni veritabanı için bağlantı kaydı bulunmalıdır.
+
+~~~bash
+export PGHOST=127.0.0.1 PGPORT=55434 PGUSER=exam_restore_operator
+node scripts/postgres-backup.mjs restore "$exam_archive" exam_restore_check
+~~~
+
+Geri yükleme var olan bir veritabanı adıyla başlatılamaz. Yükleme hata verirse değişiklikler geri alınır ve yeni açılan veritabanı inceleme için kalır. Provada, yedeği alınırken değişmeyen bir veri kümesi kullanarak kullanıcı, sınav, oturum ve cevap sayılarını kaynakla karşılaştırın. Uygulama rolü için gerekli veritabanı izinlerini kurun ve ayrı bir API örneğini geri yüklenen veritabanına bağlayın. Sağlık yanıtını, giriş ve sınav raporu akışlarını kontrol edin. Prova saatini, kullanılan arşivi, doğrulama sonucunu ve geçen süreyi kaydedin.
 
 ## Doğrulama
 
@@ -373,7 +408,11 @@ Her iki sürümde de 1.750 HTTP isteğinde hata görülmedi. Yeni sürümde 200 
 
 **Next.js üzerinden ölçüm.** Aynı 200 öğrenci iki yerel kaynak adresinden Next.js yönlendirmesine gönderildi. API, girişleri Next.js’in tek yerel bağlantı kaynağı altında değerlendirdi. Tek çalıştırmada 120 öğrenci sınavı tamamladı. 800 HTTP isteğinin 80’i hız sınırı nedeniyle HTTP 429 döndürdü. Tüm istekler için p95 4,58 sn, giriş için 7,42 sn ve sınav başlatma için 1,97 sn oldu. Bu sonuç, kurum kurulumunda giriş kapasitesinin kullanılan ters vekil ve güvenilir kaynak adresi yapılandırmasıyla birlikte doğrulanması gerektiğini gösterir.
 
+**Caddy ile kaynak adresi doğrulaması.** Yalıtılmış 2 vCPU ortamında Caddy üzerinden iki ağ kaynağı kullanıldığında 200 öğrencinin tamamı sınavı teslim etti. HTTP 429 veya 5xx oluşmadı. Tüm istekler için p95 8,29 sn, giriş için 11,41 sn oldu. Ayrı verilerle yapılan tek kaynak kontrolünde 120 öğrenci teslim etti, 80 giriş HTTP 429 döndürdü. Her senaryo bir kez çalıştırıldı. Sonuçlar, ayrı kaynakların ayrı kotaya girdiğini gösterir. 500 ms hedefi ve kurum ağındaki ortak çıkış kapasitesi ayrıca doğrulanmalıdır.
+
 Ayrı bir deneyde EF Core bağlamlarını havuzda yeniden kullanan aday aynı iki kaynaklı senaryoda üç kez çalıştırıldı. Tüm istekler için medyan p95 7,56 sn’den 8,34 sn’ye yükseldi. Bu nedenle bağlam havuzu değişikliği yayımlanmadı.
+
+Giriş sırasında kullanıcının süresi dolmuş oturumlarını silen sorgunun çıkarılması da eşdeğer veritabanı kopyalarında karşılaştırıldı. İki ağ kaynağı ve 200 öğrenciyle her sürüm üç kez çalıştırıldı. Her çalıştırmada 200 öğrenci sınavı teslim etti. Medyan toplam p95 7,27 sn’den 8,11 sn’ye yükseldi. Mevcut giriş akışı korundu.
 
 Test veritabanının arşivi ayrı bir PostgreSQL veritabanına geri yüklendi. Kullanıcı, sınav, cevap, grup üyesi ve denetim kaydı sayıları kaynakla eşleşti.
 

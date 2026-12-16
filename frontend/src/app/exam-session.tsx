@@ -215,6 +215,10 @@ export function ExamSession({ session, onSession, onLeave }: {
   }, [active, confirmed, question?.id]);
 
   useEffect(() => {
+    if (!active && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, [active]);
+
+  useEffect(() => {
     if (!active) return;
     const interval = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(interval);
@@ -358,7 +362,6 @@ export function ExamSession({ session, onSession, onLeave }: {
     setIssue("");
     try {
       onSession(await api<Session>(`${path}/submit`, { method: "POST" }));
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     } catch (error) {
       setIssue(errorMessage(error));
     } finally {
@@ -418,7 +421,7 @@ export function ExamSession({ session, onSession, onLeave }: {
             {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void draft.retry()}>Taslağı tekrar kaydet</button>}
             <div className="question-actions">
               <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
-              <button className="button button-primary" disabled={chosenOption === undefined || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Yanıtı kaydet" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
+              <button className="button button-primary" disabled={chosenOption === undefined || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Kaydet ve teslim et" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
             </div>
           </form>
         ) : (

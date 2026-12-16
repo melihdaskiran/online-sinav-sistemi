@@ -438,11 +438,21 @@ const adaptiveSession = await step('Adaptif sınav, süre, tekrar denetimi ve ko
     assert.equal(questionsById.get(question.id).difficulty, difficulty);
     assert.ok(seen.every(({ id }) => id !== question.id));
     seen.push(question);
-    session = await answer(session, answerBody(question, correct));
+    const request = answerBody(question, correct);
+    if (index === remainingAnswers.length - 1) {
+      const finalResponses = await Promise.all([
+        answer(session, request), answer(session, request, { actor: peerStudent ?? student }),
+      ]);
+      assert.deepEqual(finalResponses[0], finalResponses[1]);
+      [session] = finalResponses;
+    } else {
+      session = await answer(session, request);
+    }
     assert.equal(session.answeredCount, index + 2);
   }
   for (const topic of topics) assert.equal(seen.filter((question) => question.topic === topic).length, 2);
   assert.equal(session.currentQuestion, null);
+  assert.equal(session.status, 'submitted');
   return session;
 });
 
@@ -451,7 +461,7 @@ function submit(session) {
 }
 
 const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eğitmen incelemesi', async () => {
-  const completed = await submit(adaptiveSession);
+  const completed = adaptiveSession;
   assert.equal(completed.status, 'submitted');
   assert.equal(completed.result, null);
   assert.deepEqual(await submit(completed), completed);
@@ -591,10 +601,20 @@ if (process.env.SMOKE_LIVE === '1') {
       examId: exam.id,
       instructorCookie: instructor.cookie(),
       otherInstructorCookie: otherInstructor.cookie(),
-      startAttempt: async () => { session = await startExam(exam); },
+      changes: [
+        async () => {
+          session = await startExam(exam);
+          assert.equal(session.status, 'active');
+        },
+        async () => {
+          for (let index = 0; index < exam.questionCount; index += 1) {
+            session = await answer(session, answerBody(getQuestion(session), true));
+          }
+          assert.equal(session.status, 'submitted');
+        },
+      ],
     });
-    assert.equal(session?.status, 'active');
-    await submit(session);
+    assert.equal((await report(exam)).completedCount, 1);
   });
 }
 
@@ -651,7 +671,7 @@ await step('Atama, katılım aralığı ve sabit sınavın puanlanması', async 
   for (let index = 0; index < fixed.questionCount; index += 1) {
     session = await answer(session, answerBody(getQuestion(session), true));
   }
-  const completed = await submit(session);
+  const completed = session;
   assert.equal(completed.status, 'submitted');
   assert.equal(completed.result, null);
   assert.deepEqual(await startExam(fixed), completed);

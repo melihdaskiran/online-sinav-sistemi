@@ -2,7 +2,19 @@
 
 Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı ve sunucu olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
 
-[Bitirme projesi teknik değerlendirmesi ve savunma akışı](docs/bitirme-projesi-degerlendirme.md)
+[Kurulum](#kurulum) · [Demo akışı](#demo-akışı) · [Teknik değerlendirme](docs/bitirme-projesi-degerlendirme.md)
+
+## Demo akışı
+
+1. Eğitmen sınavı planlar. Öğrencileri arayarak, gruptan seçerek veya e-posta listesiyle atar.
+2. Öğrenci adaptif sınavı başlatır. Sonraki sorunun zorluğu önceki cevaba göre değişir. Son cevap kaydedilince sınav otomatik teslim edilir.
+3. Eğitmen risk puanını ve zaman damgalı olayları inceler. Puan dağılımını ve soru istatistiklerini açıp raporu PDF veya CSV olarak indirir.
+
+| Öğrenci atama | Adaptif sınav | Oturum inceleme |
+| --- | --- | --- |
+| <a href="docs/screenshots/ogrenci-atama.jpg"><img src="docs/screenshots/ogrenci-atama.jpg" alt="Sınava öğrenci arama ve seçme paneli" height="224"></a> | <a href="docs/screenshots/adaptif-sinav.jpg"><img src="docs/screenshots/adaptif-sinav.jpg" alt="Adaptif sınavda soru, cevap seçenekleri ve süre" height="224"></a> | <a href="docs/screenshots/risk-inceleme.jpg"><img src="docs/screenshots/risk-inceleme.jpg" alt="Eğitmen panelinde risk puanı ve zaman damgalı olay" height="224"></a> |
+
+Görseller sentetik demo hesaplarıyla alınmıştır.
 
 ## Neler çalışıyor?
 

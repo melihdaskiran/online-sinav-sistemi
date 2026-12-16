@@ -4,6 +4,21 @@ internal static class ExamStatistics
 {
     public static ExamReportView Create(ExamDefinition exam, ExamSession[] sessions, List<ExamUser> users)
     {
+        var summary = CreateSummary(exam, sessions);
+        var attempts = sessions.Select(session => new AttemptReport(
+            session.Id,
+            users.Single(user => user.Id == session.StudentId).Name,
+            session.Status,
+            session.CompletedAt.HasValue ? ExamService.CalculateResult(session, exam).Score : null,
+            Math.Min(100, session.Events.Sum(Weight)),
+            session.ReviewStatus,
+            session.Events.ToArray())).ToArray();
+        return new ExamReportView(summary.AttemptCount, summary.CompletedCount, summary.Mean, summary.Median, summary.StdDev,
+            summary.Distribution, summary.Questions, attempts, summary.ResultsPublishedAt);
+    }
+
+    public static ExamReportSummaryView CreateSummary(ExamDefinition exam, ExamSession[] sessions)
+    {
         var completed = sessions.Where(session => session.CompletedAt.HasValue).ToArray();
         var scores = completed.Select(session => ExamService.CalculateResult(session, exam).Score).Order().ToArray();
         double? mean = scores.Length == 0 ? null : scores.Average();
@@ -30,15 +45,6 @@ internal static class ExamStatistics
                 discrimination, sampleSize);
         }).ToArray();
 
-        var attempts = sessions.Select(session => new AttemptReport(
-            session.Id,
-            users.Single(user => user.Id == session.StudentId).Name,
-            session.Status,
-            session.CompletedAt.HasValue ? ExamService.CalculateResult(session, exam).Score : null,
-            Math.Min(100, session.Events.Sum(Weight)),
-            session.ReviewStatus,
-            session.Events.ToArray())).ToArray();
-
         var distribution = new[]
         {
             new DistributionBucket("0–<20", scores.Count(score => score < 20)),
@@ -48,8 +54,8 @@ internal static class ExamStatistics
             new DistributionBucket("80–100", scores.Count(score => score >= 80))
         };
 
-        return new ExamReportView(sessions.Length, completed.Length, Round(mean), Round(Median(scores)),
-            Round(deviation), distribution, questions, attempts, exam.ResultsPublishedAt);
+        return new ExamReportSummaryView(sessions.Length, completed.Length, Round(mean), Round(Median(scores)),
+            Round(deviation), distribution, questions, exam.ResultsPublishedAt);
     }
 
     private sealed record CompleteAttempt(Dictionary<string, bool> CorrectByQuestion, int CorrectCount);

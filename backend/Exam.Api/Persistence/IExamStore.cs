@@ -18,6 +18,7 @@ internal sealed class ExamStoreScope
         StudentEvent,
         StudentResults,
         InstructorReport,
+        InstructorReportSummary,
         InstructorSession
     }
 
@@ -49,6 +50,9 @@ internal sealed class ExamStoreScope
 
     public static ExamStoreScope ForInstructorReport(string instructorId, string examId) =>
         new(Target.InstructorReport, instructorId, examId);
+
+    public static ExamStoreScope ForInstructorReportSummary(string instructorId, string examId) =>
+        new(Target.InstructorReportSummary, instructorId, examId);
 
     public static ExamStoreScope ForInstructorSession(string instructorId, string sessionId) =>
         new(Target.InstructorSession, instructorId, sessionId);

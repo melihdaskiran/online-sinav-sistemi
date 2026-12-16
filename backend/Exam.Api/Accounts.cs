@@ -29,8 +29,9 @@ internal sealed class Accounts(IDbContextFactory<ExamDbContext> factory, TimePro
         {
             return lease;
         }
+        TimeSpan? retryAfter = lease.TryGetMetadata(MetadataName.RetryAfter, out var delay) ? delay : null;
         lease.Dispose();
-        throw new ApiError(429, "Çok fazla deneme. Biraz bekleyip tekrar deneyin.");
+        throw new ApiError(429, "Çok fazla deneme. Biraz bekleyip tekrar deneyin.", retryAfter);
     }
 
     public async Task<(UserView User, LoginSession Session)?> LoginAsync(LoginRequest request, CancellationToken cancellation)

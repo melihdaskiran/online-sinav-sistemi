@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
@@ -73,12 +74,17 @@ if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(keyDirectory.FullName)
 builder.Services.AddDataProtection()
     .SetApplicationName("OnlineSinavSistemi")
     .PersistKeysToFileSystem(keyDirectory);
+var credentialSource = new CredentialSource(builder.Configuration["ExamSecurity:TrustedClientProxy"]);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.OnRejected = (context, _) => new ValueTask(Error(context.HttpContext, 429, "Çok fazla istek. Biraz bekleyip tekrar deneyin."));
+    options.OnRejected = (context, _) =>
+    {
+        TimeSpan? retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay) ? delay : null;
+        return new ValueTask(Error(context.HttpContext, 429, "Çok fazla istek. Biraz bekleyip tekrar deneyin.", retryAfter));
+    };
     options.AddPolicy("credentials", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        credentialSource.PartitionKey(context),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("exam-heartbeat", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue("login_session") ?? "unknown",
@@ -164,7 +170,7 @@ app.Use(async (context, next) =>
     }
     catch (ApiError failure)
     {
-        await Error(context, failure.StatusCode, failure.Message);
+        await Error(context, failure.StatusCode, failure.Message, failure.RetryAfter);
     }
 });
 app.UseAuthentication();
@@ -279,8 +285,10 @@ api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrinci
 }).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.GetReportAsync(UserId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
+api.MapGet("/exams/{examId}/report/summary", (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
+    service.GetReportSummaryAsync(UserId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report.csv", async (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
-    Results.File(ExamReportCsv.Create(await service.GetReportAsync(UserId(user), examId, cancellation)),
+    Results.File(ExamReportCsv.Create(await service.GetReportSummaryAsync(UserId(user), examId, cancellation)),
         "text/csv; charset=utf-8", "sinav-raporu.csv")).RequireAuthorization(ExamRoles.Instructor);
 api.MapPost("/exams/{examId}/sessions", async (string examId, ClaimsPrincipal user, ExamService service,
     ExamLiveUpdates live, CancellationToken cancellation) =>
@@ -353,8 +361,14 @@ static ClaimsPrincipal Principal(UserView user, string sessionId) => new(new Cla
 
 static string UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
 
-static Task Error(HttpContext context, int status, string message)
+static Task Error(HttpContext context, int status, string message, TimeSpan? retryAfter = null)
 {
     context.Response.StatusCode = status;
+    if (status == StatusCodes.Status429TooManyRequests && retryAfter is { } wait && wait > TimeSpan.Zero)
+    {
+        var seconds = Math.Ceiling(wait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        context.Response.Headers.RetryAfter = seconds;
+        message = $"Çok fazla deneme yapıldı. Yaklaşık {seconds} saniye sonra tekrar deneyin.";
+    }
     return context.Response.WriteAsJsonAsync(new { message });
 }

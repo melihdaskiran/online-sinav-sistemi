@@ -10,7 +10,7 @@ const fallbackInterval = 15_000;
 const snapshotInterval = 60_000;
 const refreshDelay = 250;
 
-export function useLiveExamReport<T>(examId: string) {
+export function useLiveExamReport<T>(examId: string, view: "summary" | "full") {
   const [snapshot, setSnapshot] = useState<{ data?: T; error?: string }>({});
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const refresh = useRef<(() => void) | null>(null);
@@ -51,7 +51,8 @@ export function useLiveExamReport<T>(examId: string) {
 
       reportInFlight = true;
       try {
-        const data = await api<T>(`/exams/${encodeURIComponent(examId)}/report`, { signal: abort.signal });
+        const path = `/exams/${encodeURIComponent(examId)}/report`;
+        const data = await api<T>(view === "summary" ? `${path}/summary` : path, { signal: abort.signal });
         lastSnapshotAt = Date.now();
         if (!stopped) setSnapshot({ data });
       } catch (error) {
@@ -124,7 +125,7 @@ export function useLiveExamReport<T>(examId: string) {
       connection.off("ExamChanged", queueRefresh);
       void connection.stop().catch(() => {});
     };
-  }, [examId]);
+  }, [examId, view]);
 
   return { ...snapshot, status, reload };
 }

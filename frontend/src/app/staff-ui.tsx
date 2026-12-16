@@ -15,6 +15,10 @@ export function formatDate(value: string) {
   return dateFormat.format(new Date(value));
 }
 
+export function searchText(value: string) {
+  return value.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("ı", "i");
+}
+
 export function useRequest<T>(path: string) {
   const [state, setState] = useState<RequestState<T>>({});
   const [revision, setRevision] = useState(0);

@@ -19,7 +19,7 @@ export function ReportExport({ examId, title, fixed }: { examId: string; title: 
     setState({ pending: true });
     try {
       const [report, { renderReportPdf }] = await Promise.all([
-        api<ReportStatistics>(path, { signal: controller.signal }), import("./report-pdf"),
+        api<ReportStatistics>(`${path}/summary`, { signal: controller.signal }), import("./report-pdf"),
       ]);
       if (controller.signal.aborted) return;
       const file = await renderReportPdf(title, fixed, report);

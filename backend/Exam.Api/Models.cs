@@ -145,6 +145,16 @@ internal sealed record StudentResultView(
     DateTimeOffset CompletedAt,
     DateTimeOffset? ResultsPublishedAt);
 
+internal record ExamReportSummaryView(
+    int AttemptCount,
+    int CompletedCount,
+    double? Mean,
+    double? Median,
+    double? StdDev,
+    DistributionBucket[] Distribution,
+    QuestionReport[] Questions,
+    DateTimeOffset? ResultsPublishedAt);
+
 internal sealed record ExamReportView(
     int AttemptCount,
     int CompletedCount,
@@ -154,7 +164,8 @@ internal sealed record ExamReportView(
     DistributionBucket[] Distribution,
     QuestionReport[] Questions,
     AttemptReport[] Attempts,
-    DateTimeOffset? ResultsPublishedAt);
+    DateTimeOffset? ResultsPublishedAt)
+    : ExamReportSummaryView(AttemptCount, CompletedCount, Mean, Median, StdDev, Distribution, Questions, ResultsPublishedAt);
 
 internal sealed record DistributionBucket(string Label, int Count);
 

@@ -71,7 +71,7 @@ function QuestionForm({ question, topics, onSaved, onCancel }: {
   if (!topics.length) return <p className="empty-state">Soru eklemek için Dersler ve konular bölümünde bir konu oluşturun.</p>;
 
   return (
-    <form className="form-grid" onSubmit={save}>
+    <form className="form-grid question-builder" onSubmit={save}>
       <label className="field">
         <span>Soru metni</span>
         <textarea ref={promptInput} rows={3} name="prompt" defaultValue={question?.prompt} minLength={3} maxLength={500} required />
@@ -83,28 +83,30 @@ function QuestionForm({ question, topics, onSaved, onCancel }: {
           {topics.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
         </select>
       </label>
-      <label className="field">
-        <span>Zorluk</span>
-        <select name="difficulty" defaultValue={question?.difficulty ?? "medium"}>
-          {Object.entries(difficultyLabels).map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Seçenek sayısı</span>
-        <select value={optionCount} onChange={(event) => {
-          const count = Number(event.currentTarget.value);
-          setOptionCount(count);
-          if (correctIndex >= count) setCorrectIndex(0);
-        }}>
-          {[2, 3, 4, 5, 6].map((count) => <option key={count}>{count}</option>)}
-        </select>
-      </label>
+      <div className="option-settings">
+        <label className="field">
+          <span>Zorluk</span>
+          <select name="difficulty" defaultValue={question?.difficulty ?? "medium"}>
+            {Object.entries(difficultyLabels).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Seçenek sayısı</span>
+          <select value={optionCount} onChange={(event) => {
+            const count = Number(event.currentTarget.value);
+            setOptionCount(count);
+            if (correctIndex >= count) setCorrectIndex(0);
+          }}>
+            {[2, 3, 4, 5, 6].map((count) => <option key={count}>{count}</option>)}
+          </select>
+        </label>
+      </div>
       {optionLetters.slice(0, optionCount).map((letter, index) => (
-        <label key={letter} className="field">
-          <span>{letter} seçeneği</span>
-          <Input name="options" defaultValue={question?.options[index]} maxLength={200} required />
+        <label key={letter} className="field option-field" data-correct={index === correctIndex}>
+          <span>{letter}<span className="sr-only"> seçeneği</span></span>
+          <Input name="options" placeholder={`${letter} seçeneği`} defaultValue={question?.options[index]} maxLength={200} required />
         </label>
       ))}
       <label className="field">
@@ -204,7 +206,7 @@ export function Questions() {
   }
 
   return (
-    <div className="form-grid">
+    <div className="form-grid question-workspace">
       <header className="section-heading-row">
         <div className="page-heading"><h1>Soru bankası</h1></div>
         <Button disabled={Boolean(editing)} onClick={() => formHeading.current?.focus()}>

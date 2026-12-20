@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Maximize, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft, ArrowRight, CheckCircle2, Clock3, CloudUpload, FileCheck2, Flag,
+  Hourglass, Maximize, ShieldCheck, TimerOff, TriangleAlert,
+} from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
 
 type Question = { id: string; prompt: string; topic: string; options: string[] };
@@ -426,14 +429,22 @@ export function ExamSession({ session, onSession, onLeave }: {
   }
 
   if (!active) {
+    const expired = session.status === "expired";
     return (
       <section className="content-panel result-panel" aria-labelledby="exam-result-title">
-        <span className="metric-icon metric-teal"><CheckCircle2 size={25} aria-hidden="true" /></span>
-        <h1 id="exam-result-title" ref={statusHeading} tabIndex={-1}>{session.status === "expired" ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
-        <p className="muted">{session.title}</p>
+        <span className={`session-symbol${expired ? " is-warning" : ""}`} aria-hidden="true">
+          {expired ? <TimerOff /> : <CheckCircle2 />}
+        </span>
+        <h1 id="exam-result-title" ref={statusHeading} tabIndex={-1}>{expired ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
+        <p className="result-title">{session.title}</p>
         {session.result ? (
           <div className="result-grade"><strong>{gradeFormat.format(session.result.score)}</strong><span>/ 100 puan</span><small>{session.result.correctCount} / {session.result.questionCount} doğru yanıt</small></div>
-        ) : <p className="muted">Eğitmen yayımladığında sonucunu Sonuçlarım bölümünde görebilirsin.</p>}
+        ) : (
+          <div className="result-pending">
+            <strong>{session.answeredCount} / {session.questionCount} yanıt kaydedildi</strong>
+            <p>Puanın yayımlandığında Sonuçlarım bölümünde görünecek.</p>
+          </div>
+        )}
         {session.result && session.mode === "adaptive" && <p className="table-note">Adaptif sınavda her öğrenci farklı bir soru seti görebilir.</p>}
         <button type="button" className="button button-primary" onClick={() => onLeave(Boolean(session.result))}>{session.result ? "Sonuçlarıma git" : "Sınavlarıma dön"} <ArrowRight size={16} aria-hidden="true" /></button>
       </section>
@@ -446,23 +457,29 @@ export function ExamSession({ session, onSession, onLeave }: {
 
   return (
     <div className="session-layout">
-      <button className="button button-secondary link-button" type="button" disabled={busy} onClick={() => {
-        if (!unsaved || window.confirm("Son seçimin sunucuda doğrulanmadı. Sınav listesine dönersen bu seçimi kaybedebilirsin. Devam edilsin mi?")) onLeave();
-      }}><ArrowLeft size={17} aria-hidden="true" /> Sınav listesine dön</button>
-      <div className="session-heading">
-        <div className="page-heading"><h1>{session.title}</h1><p>{session.mode === "adaptive" ? "Adaptif sınav" : "Sabit sınav"} · {session.answeredCount} / {session.questionCount} yanıt kaydedildi</p></div>
-        <div className={`timer${seconds <= 60 ? " timer-warning" : ""}`} aria-label={`Kalan süre ${Math.floor(seconds / 60)} dakika ${seconds % 60} saniye`}>
-          <Clock3 size={20} aria-hidden="true" /><span>{timer(seconds)}</span>
+      <header className="session-heading">
+        <button className="session-back" type="button" disabled={busy} onClick={() => {
+          if (!unsaved || window.confirm("Son seçimin sunucuda doğrulanmadı. Sınav listesine dönersen bu seçimi kaybedebilirsin. Devam edilsin mi?")) onLeave();
+        }}><ArrowLeft size={16} aria-hidden="true" /> Sınav listesine dön</button>
+        <span className="status-pill">{session.mode === "adaptive" ? "Adaptif sınav" : "Sabit sınav"}</span>
+        <h1>{session.title}</h1>
+      </header>
+      <div className="session-progress">
+        <div className="session-count">
+          <span><strong>{session.answeredCount} / {session.questionCount}</strong> yanıt kaydedildi</span>
+          <progress className="exam-progress" value={session.answeredCount} max={session.questionCount} aria-label="Sınav ilerlemesi" />
+        </div>
+        <div className={`timer${seconds <= 60 ? " timer-warning" : ""}`} role="timer" aria-label={`Kalan süre ${Math.floor(seconds / 60)} dakika ${seconds % 60} saniye`}>
+          <Clock3 size={18} aria-hidden="true" /><small>Kalan süre</small><strong>{timer(seconds)}</strong>
         </div>
       </div>
-      <progress className="exam-progress" value={session.answeredCount} max={session.questionCount} aria-label="Sınav ilerlemesi" />
       {issue && <p className="inline-alert" role="alert">{issue}</p>}
       {offline && <p className="inline-alert" role="status">Bağlantı kesildi. Süre işlemeye devam ediyor. Bu sayfayı açık tut ve bağlantı gelince yanıtını onayla.</p>}
       {localDeadlineReached && <p className="inline-alert" role="status">Sınavın bitiş durumu sunucudan kontrol ediliyor.</p>}
       <div className="session-columns">
         {question && !confirmed ? (
           <form className="content-panel question-panel" onSubmit={saveAnswer}>
-            <div className="question-meta"><span>Soru {session.answeredCount + 1} / {session.questionCount}</span><span className="status-pill">{question.topic}</span></div>
+            <div className="question-meta"><strong>Soru {session.answeredCount + 1} / {session.questionCount}</strong><span>{question.topic}</span></div>
             <fieldset className="question-options" disabled={busy}>
               <legend ref={questionPrompt} tabIndex={-1}>{question.prompt}</legend>
               {question.options.map((option, index) => (
@@ -472,24 +489,27 @@ export function ExamSession({ session, onSession, onLeave }: {
                 </label>
               ))}
             </fieldset>
-            <p className="table-note answer-draft-status" role="status">
-              {draft.status === "waiting" && "Seçimin bu sekmede bekliyor. Bağlantı gelince taslak kaydı yeniden denenecek."}
-              {draft.status === "saving" && "Taslak kaydediliyor…"}
-              {draft.status === "retrying" && "Taslak kaydı doğrulanamadı. Otomatik olarak yeniden deneniyor…"}
-              {draft.status === "saved" && "Taslak kaydedildi. Yanıtını kesinleştirmek için onayla."}
-              {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor. Kontrol edip yeniden onayla."}
-              {draft.status === "failed" && "Taslak kaydedilemedi."}
-            </p>
-            {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy || offline} onClick={draft.retry}>Tekrar dene</button>}
             <div className="question-actions">
-              <button className="button button-secondary" type="button" disabled={busy || offline} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
+              <p className="answer-draft-status" role="status" data-state={draft.status}>
+                {draft.status === "idle" && "Yanıtlamak için bir seçenek işaretle."}
+                {draft.status === "waiting" && "Seçimin bu sekmede bekliyor. Bağlantı gelince taslak kaydı yeniden denenecek."}
+                {draft.status === "saving" && <><CloudUpload size={18} aria-hidden="true" />Taslak kaydediliyor…</>}
+                {draft.status === "retrying" && "Taslak kaydı doğrulanamadı. Otomatik olarak yeniden deneniyor…"}
+                {draft.status === "saved" && <><FileCheck2 size={18} aria-hidden="true" />Taslak kaydedildi. Yanıtını kesinleştirmek için onayla.</>}
+                {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor. Kontrol edip yeniden onayla."}
+                {draft.status === "failed" && "Taslak kaydedilemedi."}
+              </p>
+              {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy || offline} onClick={draft.retry}>Tekrar dene</button>}
               <button className="button button-primary" disabled={!canConfirm || offline || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Kaydet ve teslim et" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
             </div>
           </form>
         ) : (
-          <section className="content-panel question-panel" aria-labelledby="finish-heading">
+          <section className="content-panel question-panel finish-panel" aria-labelledby="finish-heading">
+            <span className={`session-symbol${question ? " is-warning" : ""}`} aria-hidden="true">
+              {question ? <TriangleAlert /> : <CheckCircle2 />}
+            </span>
             <h2 id="finish-heading" ref={statusHeading} tabIndex={-1}>{question ? "Sınavı erken bitir?" : "Yanıtların kaydedildi"}</h2>
-            <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Oturumu tamamlamak için sınavı gönder."}</p>
+            <p className="muted">{question ? `${session.questionCount - session.answeredCount} sorunun yanıtını henüz onaylamadın. Sınavı gönderirsen bu sorular boş sayılır ve oturum kapanır.` : "Oturumu tamamlamak için sınavı gönder."}</p>
             <div className="question-actions">
               {question && <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(false)}>Sınava dön</button>}
               <button className="button button-primary" type="button" disabled={busy || offline || !canSubmit} onClick={submit}>{busy ? "Gönderiliyor…" : "Sınavı gönder"}<ArrowRight size={16} aria-hidden="true" /></button>
@@ -498,10 +518,14 @@ export function ExamSession({ session, onSession, onLeave }: {
         )}
 
         <aside className="content-panel exam-guidance" aria-label="Sınav oturumu bilgisi">
-          <ShieldCheck size={23} aria-hidden="true" /><h2>Oturum bilgisi</h2>
-          <p>Seçimin taslak olarak kaydedilir. Yanıtı kesinleştirmek için kaydetme düğmesine bas. Sınav listesini açsan da süre işlemeye devam eder.</p>
-          <p>Açık sınavdaki sekme gizleme ve tam ekrandan çıkma olayları eğitmen incelemesi için kaydedilebilir.</p>
+          <h2>Oturum bilgisi</h2>
+          <p><FileCheck2 size={17} aria-hidden="true" />Seçimin taslak olarak kaydedilir. Bir sonraki soruya geçtiğinde yanıtını değiştiremezsin.</p>
+          <p><Hourglass size={17} aria-hidden="true" />Sınav listesine dönsen de süre işlemeye devam eder.</p>
+          <p><ShieldCheck size={17} aria-hidden="true" />Sekmeyi gizlemen veya tam ekrandan çıkman eğitmenin incelemesi için kaydedilebilir.</p>
           {!fullscreen && typeof document !== "undefined" && document.fullscreenEnabled && <button className="button button-secondary" type="button" onClick={enterFullscreen}><Maximize size={16} aria-hidden="true" /> Tam ekran</button>}
+          {question && !confirmed && (
+            <button className="button finish-early" type="button" disabled={busy || offline} onClick={() => setConfirmed(true)}><Flag size={16} aria-hidden="true" />Sınavı bitir…</button>
+          )}
         </aside>
       </div>
     </div>

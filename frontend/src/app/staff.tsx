@@ -1,8 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  BookOpen, CalendarClock, CircleDot, ClipboardList, Clock3, FilePenLine, Files,
+  ListChecks, LockKeyhole, PencilLine, Plus, Search, Send, UsersRound, type LucideIcon,
+} from "lucide-react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -39,9 +42,10 @@ const numberFormat = new Intl.NumberFormat("tr-TR", {
   maximumFractionDigits: 1,
 });
 
-function Stat({ label, value }: { label: string; value: ReactNode }) {
+function Stat({ label, value, icon: Icon }: { label: string; value: ReactNode; icon?: LucideIcon }) {
   return (
     <div className="stat-card">
+      {Icon && <Icon aria-hidden="true" />}
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
@@ -122,19 +126,23 @@ function readAccess(fields: FormData, required: boolean, groups: StudentGroup[] 
 
 function ExamAccessFields({ exam, groups, required = false }: { exam?: Exam; groups: GroupOptions; required?: boolean }) {
   return (
-    <fieldset className="form-grid">
-      <legend>Katılım ve takvim</legend>
-      <p className="muted">Zamanları Türkiye saatiyle (UTC+03) girin.</p>
-      <label className="field">
-        <span>Açılış zamanı</span>
-        <input name="opensAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.opensAt)} required={required} />
-      </label>
-      <label className="field">
-        <span>Kapanış zamanı</span>
-        <input name="closesAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.closesAt)} required={required} />
-      </label>
+    <div className="form-grid exam-access">
+      <fieldset className="form-grid exam-calendar">
+        <legend><CalendarClock size={17} aria-hidden="true" />Katılım ve takvim</legend>
+        <p className="muted">Zamanları Türkiye saatiyle (UTC+03) girin.</p>
+        <div className="exam-time-fields">
+          <label className="field">
+            <span>Açılış zamanı</span>
+            <input name="opensAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.opensAt)} required={required} />
+          </label>
+          <label className="field">
+            <span>Kapanış zamanı</span>
+            <input name="closesAt" type="datetime-local" defaultValue={scheduleInputValue(exam?.closesAt)} required={required} />
+          </label>
+        </div>
+      </fieldset>
       <StudentPicker groups={groups} initialEmails={exam?.studentEmails} />
-    </fieldset>
+    </div>
   );
 }
 
@@ -146,6 +154,7 @@ function ExamForm({ courses, questions, groups, onCreated }: {
 }) {
   const [quotas, setQuotas] = useState([{ id: 0, topicId: "" }]);
   const [accessVersion, setAccessVersion] = useState(0);
+  const [mode, setMode] = useState<Exam["mode"]>("fixed");
   const [formState, setFormState] = useState<FormState>({});
   const questionCounts = new Map<string, number>();
   for (const { topicId, archived } of questions) {
@@ -176,6 +185,7 @@ function ExamForm({ courses, questions, groups, onCreated }: {
         }),
       });
       form.reset();
+      setMode("fixed");
       setAccessVersion((version) => version + 1);
       setQuotas([{ id: 0, topicId: "" }]);
       onCreated();
@@ -185,30 +195,42 @@ function ExamForm({ courses, questions, groups, onCreated }: {
     }
   }
 
-  if (!topics.length) return <p className="empty-state">Bir sınav oluşturmak için soru bankasında en az bir etkin soru olmalı.</p>;
+  if (!topics.length) return (
+    <div className="empty-state exam-empty">
+      <BookOpen aria-hidden="true" />
+      <p>Bir sınav oluşturmak için soru bankasında en az bir etkin soru olmalı.</p>
+    </div>
+  );
 
   return (
-    <form className="form-grid" onSubmit={createExam}>
+    <form className="form-grid exam-builder" onSubmit={createExam}>
       <label className="field">
         <span>Sınav adı</span>
         <input name="title" minLength={3} maxLength={120} required />
       </label>
-      <label className="field">
-        <span>Sınav türü</span>
-        <select name="mode" defaultValue="fixed">
-          {Object.entries(modeLabels).map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Süre (dakika)</span>
-        <input name="durationMinutes" type="number" min={1} max={180} defaultValue={15} required />
-      </label>
+      <div className="exam-settings">
+        <label className="field">
+          <span>Sınav türü</span>
+          <select name="mode" value={mode} onChange={event => setMode(event.target.value as Exam["mode"])} aria-describedby="exam-mode-hint">
+            {Object.entries(modeLabels).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Süre (dakika)</span>
+          <input name="durationMinutes" type="number" min={1} max={180} defaultValue={15} required />
+        </label>
+      </div>
+      <p className="muted" id="exam-mode-hint">
+        {mode === "adaptive"
+          ? "Önceki yanıta göre bir sonraki sorunun zorluğu değişir."
+          : "Soruların sırası öğrencinin yanıtlarına göre değişmez."}
+      </p>
       {quotas.map(({ id, topicId }, index) => {
         const availableQuestions = questionCounts.get(topicId);
         return (
-          <fieldset key={id} className="form-grid">
+          <fieldset key={id} className="form-grid exam-quota">
             <legend>Konu {index + 1}</legend>
             <label className="field">
               <span>Konu seçimi</span>
@@ -261,16 +283,16 @@ function ExamForm({ courses, questions, groups, onCreated }: {
             { id: Math.max(...current.map((quota) => quota.id)) + 1, topicId: "" },
           ])}
         >
-          Konu ekle
+          <Plus size={16} aria-hidden="true" />Konu ekle
         </button>
       )}
       <ExamAccessFields key={accessVersion} groups={groups} />
-      <label>
+      <label className="exam-release">
         <input name="published" type="checkbox" /> Atanan öğrencilere yayımla
       </label>
       <MutationFeedback state={formState} />
       <Button type="submit" disabled={formState.pending}>
-        {formState.pending ? "Kaydediliyor…" : "Sınav oluştur"}
+        <Plus size={17} aria-hidden="true" />{formState.pending ? "Kaydediliyor…" : "Sınav oluştur"}
       </Button>
     </form>
   );
@@ -317,6 +339,16 @@ function EditExamAccess({ exam, groups, onSaved, onCancel, restoreFocus }: {
   );
 }
 
+function ExamDetails({ exam }: { exam: Exam }) {
+  return (
+    <div className="exam-facts">
+      <span><Files size={15} aria-hidden="true" />{modeLabels[exam.mode]}</span>
+      <span><ListChecks size={15} aria-hidden="true" />{exam.questionCount} soru</span>
+      <span><Clock3 size={15} aria-hidden="true" />{exam.durationMinutes} dk</span>
+    </div>
+  );
+}
+
 function Exams() {
   const exams = useRequest<Exam[]>("/exams");
   const questions = useRequest<Question[]>("/questions");
@@ -328,6 +360,7 @@ function Exams() {
   const [availability, setAvailability] = useState<Exam["availability"] | "all">("all");
   const createHeading = useRef<HTMLHeadingElement>(null);
   const examsHeading = useRef<HTMLHeadingElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const search = searchText(query.trim());
   const shownExams = exams.data?.filter((exam) => (
@@ -365,31 +398,37 @@ function Exams() {
   }
 
   return (
-    <div className="form-grid">
+    <div className="form-grid exam-workspace">
       <header className="section-heading-row">
         <div className="page-heading"><h1>Sınav yönetimi</h1></div>
-        <Button disabled={Boolean(editingExam)} onClick={() => createHeading.current?.focus()}>
+        <Button disabled={Boolean(editingExam)} onClick={() => {
+          createHeading.current?.focus({ preventScroll: true });
+          createHeading.current?.scrollIntoView({ block: "start" });
+        }}>
           <Plus size={18} aria-hidden="true" /> Yeni sınav
         </Button>
       </header>
       {exams.data && (
-        <div className="stat-grid exam-management-stats" aria-label="Sınav durumu özeti">
-          <Stat label="Toplam sınav" value={exams.data.length} />
-          <Stat label="Katılıma açık" value={exams.data.filter((exam) => exam.availability === "open").length} />
-          <Stat label="Planlandı" value={exams.data.filter((exam) => exam.availability === "upcoming").length} />
-          <Stat label="Taslak" value={exams.data.filter((exam) => exam.availability === "draft").length} />
+        <div className="stat-grid exam-management-stats" role="group" aria-label="Sınav durumu özeti">
+          <Stat icon={ClipboardList} label="Toplam sınav" value={exams.data.length} />
+          <Stat icon={CircleDot} label="Katılıma açık" value={exams.data.filter((exam) => exam.availability === "open").length} />
+          <Stat icon={CalendarClock} label="Planlandı" value={exams.data.filter((exam) => exam.availability === "upcoming").length} />
+          <Stat icon={FilePenLine} label="Taslak" value={exams.data.filter((exam) => exam.availability === "draft").length} />
         </div>
       )}
       <div className="section-grid exam-management">
-        <Panel title="Sınavlar" headingRef={examsHeading}>
+        <Panel title="Sınavlar" titleId="managed-exams" headingRef={examsHeading}>
           <MutationFeedback state={formState} />
           {exams.data ? (
             exams.data.length ? (
               <div className="form-grid">
                 <div className="exam-filters">
-                  <label className="field">
+                  <label className="field exam-search">
                     <span>Sınav ara</span>
-                    <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Sınav adı" />
+                    <span>
+                      <Search size={16} aria-hidden="true" />
+                      <Input type="search" ref={searchField} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Sınav adı" />
+                    </span>
                   </label>
                   <label className="field">
                     <span>Durum</span>
@@ -399,11 +438,19 @@ function Exams() {
                     </select>
                   </label>
                 </div>
-                <p className="muted exam-list-count" role="status">{shownExams.length} sınav</p>
+                <div className="exam-results-summary">
+                  <p className="muted exam-list-count" role="status">{shownExams.length} sınav</p>
+                  {(query || availability !== "all") && (
+                    <button type="button" onClick={() => {
+                      showAllExams();
+                      searchField.current?.focus();
+                    }}>Filtreleri temizle</button>
+                  )}
+                </div>
                 {shownExams.length === 0 ? (
-                  <div className="empty-state">
+                  <div className="empty-state exam-empty">
+                    <Search aria-hidden="true" />
                     <p>Bu aramaya uyan sınav bulunamadı.</p>
-                    <Button variant="outline" onClick={showAllExams}>Filtreleri temizle</Button>
                   </div>
                 ) : (
                   <div className="exam-management-list">
@@ -416,7 +463,7 @@ function Exams() {
                             {availabilityLabels[exam.availability]}
                           </Badge>
                         </header>
-                        <p className="muted">{modeLabels[exam.mode]} · {exam.questionCount} soru · {exam.durationMinutes} dk</p>
+                        <ExamDetails exam={exam} />
                         {exam.opensAt && exam.closesAt && (
                           <dl className="exam-schedule">
                             <div><dt>Açılış</dt><dd><time dateTime={exam.opensAt}>{formatDate(exam.opensAt)}</time></dd></div>
@@ -425,12 +472,12 @@ function Exams() {
                         )}
                         {exam.studentEmails.length > 0 ? (
                           <details>
-                            <summary>{exam.studentEmails.length} öğrenci atandı</summary>
+                            <summary><UsersRound size={15} aria-hidden="true" />{exam.studentEmails.length} öğrenci atandı</summary>
                             <ul>{exam.studentEmails.map((email) => <li key={email}>{email}</li>)}</ul>
                           </details>
                         ) : <small className="muted">Öğrenci atanmadı</small>}
                         {exam.hasAttempts ? (
-                          <small className="muted">Oturum açıldığı için katılım değiştirilemez.</small>
+                          <small className="muted exam-access-lock"><LockKeyhole size={14} aria-hidden="true" />Oturum açıldığı için katılım değiştirilemez.</small>
                         ) : (
                           <div className="button-row">
                             {!exam.published && (
@@ -440,13 +487,14 @@ function Exams() {
                                   editTrigger.current = event.currentTarget;
                                   setEditingExam(exam);
                                 }}>
-                                Katılımı düzenle
+                                <PencilLine size={15} aria-hidden="true" />Katılımı düzenle
                               </Button>
                             )}
                             <Button variant="outline"
                               disabled={formState.pending || editingExam?.id === exam.id}
                               aria-label={`${exam.title} sınavını ${exam.published ? "taslağa al" : "yayımla"}`}
                               onClick={() => void togglePublication(exam)}>
+                              {exam.published ? <FilePenLine size={15} aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}
                               {exam.published ? "Taslağa al" : "Yayımla"}
                             </Button>
                           </div>
@@ -456,7 +504,12 @@ function Exams() {
                   </div>
                 )}
               </div>
-            ) : <p className="empty-state">Henüz bir sınav oluşturulmadı.</p>
+            ) : (
+              <div className="empty-state exam-empty">
+                <ClipboardList aria-hidden="true" />
+                <p>Henüz bir sınav oluşturulmadı.</p>
+              </div>
+            )
           ) : <RequestFeedback {...exams} />}
         </Panel>
         {editingExam && (
@@ -473,7 +526,7 @@ function Exams() {
             }}
           />
         )}
-        <Panel title="Yeni sınav" headingRef={createHeading}
+        <Panel title="Yeni sınav" titleId="new-exam" headingRef={createHeading}
           description="Katılım bilgilerini daha sonra girmek için sınavı taslak olarak oluşturun.">
           {questions.data && courses.data
             ? <ExamForm courses={courses.data} questions={questions.data} groups={groups} onCreated={() => {
@@ -537,7 +590,7 @@ function QuestionStatistics({ questions, fixed }: { questions: ReportQuestion[];
 function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }) {
   return (
     <>
-      <div className="stat-grid">
+      <div className="stat-grid report-metrics">
         <Stat label="Atanan öğrenci" value={report.assignedCount} />
         <Stat label="Katılım oranı" value={report.participationRate === null ? "—" : "%" + showNumber(100 * report.participationRate)} />
         <Stat label="Katılmayan öğrenci" value={report.absentCount ?? "—"} />
@@ -549,7 +602,7 @@ function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }
       </div>
       <Panel title="Puan dağılımı" titleId="report-distribution-title">
         {report.completedCount ? (
-          <>
+          <div className="report-distribution">
             <GradeDistributionChart distribution={report.distribution} />
             <Table headings={["Puan aralığı", "Öğrenci"]}>
               {report.distribution.map(({ label, count }) => (
@@ -559,7 +612,7 @@ function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }
                 </tr>
               ))}
             </Table>
-          </>
+          </div>
         ) : <p className="empty-state">Puan dağılımı ilk tamamlanan oturumla birlikte görünür.</p>}
       </Panel>
       <Panel title="Soru istatistikleri" titleId="report-question-title">
@@ -616,25 +669,25 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
 
   return (
     <>
-      {liveStatus}
+      <div className="report-toolbar">
+        {liveStatus}
+        <ReportExport examId={exam.id} title={exam.title} fixed={exam.mode === "fixed"} />
+      </div>
       <div className="report-publication">
         <Panel title="Sonuç yayını">
           {resultsPublishedAt ? (
             <p className="muted">Yayın tarihi <time dateTime={resultsPublishedAt}>{formatDate(resultsPublishedAt)}</time></p>
           ) : (
-            <div className="form-grid">
+            <div className="publication-action">
               <p className="muted">Sonuçları yayımlamak için katılım penceresinin kapanması ve başlatılan oturumların tamamlanması gerekir.</p>
-              <div>
-                <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
-                  {formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
-                </button>
-              </div>
+              <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
+                <Send size={16} aria-hidden="true" />{formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
+              </button>
             </div>
           )}
           <MutationFeedback state={formState} />
         </Panel>
       </div>
-      <ReportExport examId={exam.id} title={exam.title} fixed={exam.mode === "fixed"} />
       <div className="form-grid report-print-content">
         <h1 className="report-print-title">{exam.title} · Sınav raporu</h1>
         {exam.mode === "adaptive" && (
@@ -654,23 +707,27 @@ function Reports({ risk }: { risk: boolean }) {
   const selectedExam = exams.data?.find(({ id }) => id === selectedExamId) ?? exams.data?.[0];
 
   return (
-    <div className="form-grid">
-      <div className="report-selector">
-        <Panel title="Sınav seçimi">
+    <div className="form-grid report-workspace">
+      <header className="report-selector">
+        <h1>{risk ? "Oturum inceleme" : "Sınav raporları"}</h1>
+        <div className="content-panel">
           {exams.data ? (
             selectedExam ? (
-              <label className="field">
-                <span>Sınav</span>
-                <select value={selectedExam.id} onChange={(event) => setSelectedExamId(event.currentTarget.value)}>
-                  {exams.data.map((exam) => (
-                    <option key={exam.id} value={exam.id}>{exam.title}</option>
-                  ))}
-                </select>
-              </label>
+              <>
+                <label className="field">
+                  <span>Sınav</span>
+                  <select value={selectedExam.id} onChange={(event) => setSelectedExamId(event.currentTarget.value)}>
+                    {exams.data.map((exam) => (
+                      <option key={exam.id} value={exam.id}>{exam.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <ExamDetails exam={selectedExam} />
+              </>
             ) : <p className="empty-state">Raporları görüntülemek için bir sınav oluşturun.</p>
           ) : <RequestFeedback {...exams} />}
-        </Panel>
-      </div>
+        </div>
+      </header>
       {selectedExam && <ReportView key={`${selectedExam.id}/${risk ? "risk" : "summary"}`} exam={selectedExam} risk={risk} />}
     </div>
   );

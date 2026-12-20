@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { PencilLine, Plus } from "lucide-react";
 import { api, errorMessage } from "./api";
 import type { Course } from "./catalog";
 import { MutationFeedback, Panel, RequestFeedback, Table, useRequest, type FormState } from "./staff-ui";
@@ -41,14 +42,14 @@ function NameForm({ path, label, buttonLabel, currentName, onSaved, onCancel }: 
   }
 
   return (
-    <form className="form-grid" onSubmit={submit}>
+    <form className="form-grid name-form" onSubmit={submit}>
       <label className="field">
         <span>{label}</span>
         <input ref={input} name="name" defaultValue={currentName} maxLength={80} readOnly={state.pending} required />
       </label>
       <MutationFeedback state={state} />
       <div className="button-row">
-        <button className="button button-primary" type="submit" disabled={state.pending}>{state.pending ? "Kaydediliyor…" : buttonLabel}</button>
+        <button className="button button-primary" type="submit" disabled={state.pending}>{!onCancel && <Plus size={17} aria-hidden="true" />}{state.pending ? "Kaydediliyor…" : buttonLabel}</button>
         {onCancel && <button className="button button-secondary" type="button" disabled={state.pending} onClick={onCancel}>Vazgeç</button>}
       </div>
     </form>
@@ -78,7 +79,7 @@ function CoursePanel({ course, onSaved }: { course: Course; onSaved: (message: s
         <div className="button-row">
           <button className="button button-secondary" type="button" disabled={Boolean(rename)} onClick={(event) => openRename({
             path, currentName: course.name, label: "Ders adı", success: "Ders adı güncellendi.",
-          }, event.currentTarget)}>Dersi yeniden adlandır</button>
+          }, event.currentTarget)}><PencilLine size={15} aria-hidden="true" />Dersi yeniden adlandır</button>
         </div>
         {rename ? (
           <NameForm key={rename.path} path={rename.path} label={rename.label} currentName={rename.currentName} buttonLabel="Adı kaydet" onSaved={() => onSaved(rename.success)} onCancel={() => setRename(null)} />
@@ -117,17 +118,20 @@ export function Courses() {
   }
 
   return (
-    <div className="section-grid">
-      <Panel title="Yeni ders">
-        <NameForm path="/courses" label="Ders adı" buttonLabel="Ders ekle" onSaved={() => refresh("Ders eklendi.")} />
-      </Panel>
-      <div className="form-grid">
-        <h2 ref={listHeading} tabIndex={-1}>Ders ve konu listesi</h2>
-        <MutationFeedback state={state} />
-        {courses.data ? courses.data.length ? (
-          courses.data.map((course) => <CoursePanel key={course.id} course={course} onSaved={refresh} />)
-        ) : <p className="empty-state">Henüz ders eklenmedi.</p> : <RequestFeedback {...courses} />}
+    <>
+      <h1 className="page-heading">Dersler ve konular</h1>
+      <div className="section-grid catalog-layout">
+        <Panel title="Yeni ders">
+          <NameForm path="/courses" label="Ders adı" buttonLabel="Ders ekle" onSaved={() => refresh("Ders eklendi.")} />
+        </Panel>
+        <div className="form-grid catalog-list">
+          <h2 className="sr-only" ref={listHeading} tabIndex={-1}>Ders ve konu listesi</h2>
+          <MutationFeedback state={state} />
+          {courses.data ? courses.data.length ? (
+            courses.data.map((course) => <CoursePanel key={course.id} course={course} onSaved={refresh} />)
+          ) : <p className="empty-state">Henüz ders eklenmedi.</p> : <RequestFeedback {...courses} />}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

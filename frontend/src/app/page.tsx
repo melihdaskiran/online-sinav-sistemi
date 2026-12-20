@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  ArrowLeft, ArrowRight, BarChart3, BookOpen, ClipboardList, GraduationCap, History, LayoutDashboard, Library,
-  LogOut, Shield, Users, UserRound, UsersRound, type LucideIcon,
+  ArrowLeft, ArrowRight, BarChart3, BookOpen, ClipboardList, ChevronRight, Eye, EyeOff, History, LayoutDashboard, Library,
+  KeyRound, LockKeyhole, LogOut, Mail, PanelLeft, Shield, Users, UserRound, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
-import { PaperIllustration } from "./paper-illustration";
+import { CampusScene } from "./campus-scene";
+import { ThemePicker } from "./theme";
 import { Student } from "./student";
 import { Staff } from "./staff";
 
@@ -20,18 +21,18 @@ const roleLabels: Record<Role, string> = {
   admin: "Yönetici",
 };
 
-const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]> = {
+const navigation: Record<Role, { id: string; label: string; short?: string; icon: LucideIcon }[]> = {
   student: [
     { id: "overview", label: "Sınavlarım", icon: LayoutDashboard },
     { id: "results", label: "Sonuçlarım", icon: BarChart3 },
   ],
   instructor: [
     { id: "exams", label: "Sınavlar", icon: ClipboardList },
-    { id: "courses", label: "Dersler ve konular", icon: Library },
-    { id: "questions", label: "Soru bankası", icon: BookOpen },
-    { id: "groups", label: "Öğrenci grupları", icon: UsersRound },
+    { id: "courses", label: "Dersler ve konular", short: "Dersler", icon: Library },
+    { id: "questions", label: "Soru bankası", short: "Sorular", icon: BookOpen },
+    { id: "groups", label: "Öğrenci grupları", short: "Gruplar", icon: UsersRound },
     { id: "reports", label: "Raporlar", icon: BarChart3 },
-    { id: "risk", label: "Oturum inceleme", icon: Shield },
+    { id: "risk", label: "Oturum inceleme", short: "Oturumlar", icon: Shield },
   ],
   admin: [
     { id: "users", label: "Kullanıcılar", icon: Users },
@@ -39,11 +40,16 @@ const navigation: Record<Role, { id: string; label: string; icon: LucideIcon }[]
   ],
 };
 
-function Brand({ dark = false }: { dark?: boolean }) {
+function Brand() {
   return (
-    <div className={`brand${dark ? " brand-dark" : ""}`}>
-      <span className="brand-symbol"><GraduationCap size={21} strokeWidth={2} aria-hidden="true" /></span>
-      <span><strong>Online Sınav</strong><small>Ölçme ve değerlendirme</small></span>
+    <div className="brand">
+      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="var(--brand)" />
+        <path fill="#cac2ff" d="M6 11q8 0 13 4v16q-5-4-13-4z" />
+        <path fill="white" d="M34 11q-8 0-13 4v16q5-4 13-4z" />
+        <path d="m12 18 3 3 6-7" fill="none" stroke="var(--brand)" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <strong>Online Sınav</strong>
     </div>
   );
 }
@@ -75,7 +81,7 @@ function RecoverPassword({ email, onCancel, onSuccess }: { email: string; onCanc
 
   return (
     <>
-      <h2 id="login-title">Parolayı kurtar</h2>
+      <h1 id="login-title">Parolayı kurtar</h1>
       <p className="muted">Kurum yöneticinizden aldığınız tek kullanımlık kodu ve yeni parolanızı girin.</p>
       <form className="login-form" onSubmit={recover}>
         <label className="field"><span>E-posta adresi</span><input name="email" type="email" autoComplete="username" defaultValue={email} maxLength={254} required /></label>
@@ -95,6 +101,7 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
   const [error, setError] = useState(initialIssue);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [retryAt, setRetryAt] = useState(0);
   const [remaining, setRemaining] = useState(0);
@@ -126,6 +133,7 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
         setError(errorMessage(issue));
       }
     } finally {
+      setShowPassword(false);
       setPassword("");
       setBusy(false);
     }
@@ -138,35 +146,41 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
 
   return (
     <main className="login-shell">
-      <section className="login-story" aria-label="Online Sınav Sistemi">
-        <Brand />
-        <div className="login-story-content">
-          <p className="login-kicker"><span className="login-kicker-dot" />Dijital sınav platformu</p>
-          <h1>Online Sınav Sistemi</h1>
-          <p>Sınav hazırla, sınava katıl ve sonuçları tek yerden incele.</p>
-          <div className="login-illustration" aria-hidden="true"><PaperIllustration /></div>
-        </div>
-        <p className="login-footer">Bilgisayar Mühendisliği · Bitirme Projesi</p>
-      </section>
-
       <section className="login-main" aria-labelledby="login-title">
+        <header className="login-header"><Brand /><ThemePicker /></header>
         <div className="login-card">
           {recovering ? <RecoverPassword email={email} onCancel={() => setRecovering(false)} onSuccess={(address) => {
             setEmail(address);
             setNotice("Parola güncellendi. Yeni parolanızla oturum açabilirsiniz.");
             setRecovering(false);
           }} /> : <>
-          <h2 id="login-title">Oturum aç</h2>
-          <p className="muted">Kurum yöneticinizin oluşturduğu hesabınızla giriş yapın.</p>
+          <h1 id="login-title">Oturum aç</h1>
+          <p className="muted">Devam etmek için kurum hesabınızı kullanın.</p>
           <form className="login-form" onSubmit={handleSubmit}>
-            <label className="field">
-              <span>E-posta adresi</span>
-              <input type="email" autoComplete="username" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} required />
-            </label>
-            <label className="field">
-              <span>Parola</span>
-              <input type="password" autoComplete="current-password" maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} required />
-            </label>
+            <div className="field">
+              <label htmlFor="login-email">E-posta adresi</label>
+              <div className="login-input">
+                <Mail size={19} aria-hidden="true" />
+                <input id="login-email" type="email" autoComplete="username" placeholder="ad@kurum.edu.tr" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} required />
+              </div>
+            </div>
+            <div className="field login-password-field">
+              <label htmlFor="login-password">Parola</label>
+              <div className="login-input">
+                <LockKeyhole size={19} aria-hidden="true" />
+                <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" placeholder="Parolanızı girin" maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} required />
+                <button className="icon-button" type="button" aria-label={showPassword ? "Parolayı gizle" : "Parolayı göster"} onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff size={19} aria-hidden="true" /> : <Eye size={19} aria-hidden="true" />}
+                </button>
+              </div>
+              <button className="recovery-link" type="button" disabled={busy} onClick={() => {
+                setError("");
+                setNotice("");
+                setPassword("");
+                setShowPassword(false);
+                setRecovering(true);
+              }}>Parolayı kurtar</button>
+            </div>
             {error && <p className="inline-alert" role="alert">{error}</p>}
             {notice && <p className="inline-alert" role="status">{notice}</p>}
             {remaining > 0 && <p className="inline-alert" role="status">Giriş sınırına ulaşıldı. Sayaç bittiğinde parolanızı yeniden girip oturum açabilirsiniz.</p>}
@@ -174,15 +188,11 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
               {busy ? "Oturum açılıyor…" : remaining ? `Tekrar denemeye ${remaining} sn` : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
             </button>
           </form>
-          <button className="button button-secondary login-action" type="button" disabled={busy} onClick={() => {
-            setError("");
-            setNotice("");
-            setPassword("");
-            setRecovering(true);
-          }}>Parolayı kurtar</button>
           </>}
         </div>
+        <p className="login-footer">Hesabınız yoksa kurum yöneticinizle iletişime geçin.</p>
       </section>
+      <div className="login-art" aria-hidden="true"><CampusScene /></div>
     </main>
   );
 }
@@ -212,8 +222,8 @@ function PasswordChange({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <section className="content-panel" aria-labelledby="change-password">
-      <header className="panel-title"><h2 id="change-password">Parolayı değiştir</h2></header>
+    <section className="content-panel password-panel" aria-labelledby="change-password">
+      <header className="panel-title"><h1 id="change-password">Parolayı değiştir</h1></header>
       <form className="form-grid" onSubmit={change}>
         <label className="field"><span>Mevcut parola</span><input name="current" type="password" autoComplete="current-password" required maxLength={256} /></label>
         <label className="field"><span>Yeni parola</span><input name="next" type="password" autoComplete="new-password" required minLength={14} maxLength={256} /></label>
@@ -229,6 +239,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [section, setSection] = useState(navigation[user.role][0].id);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
+  const [compact, setCompact] = useState(false);
   const currentPage = navigation[user.role].find((entry) => entry.id === section);
   const roleLabel = roleLabels[user.role];
   const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr");
@@ -255,26 +266,40 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   }
 
   return (
-    <div className="dashboard-shell">
+    <div className="dashboard-shell" data-compact={compact}>
       <a className="skip-link" href="#main-content">İçeriğe geç</a>
       <aside className="sidebar">
         <Brand />
-        <nav aria-label="Panel menüsü" className="side-nav">
-          {navigation[user.role].map(({ id, label, icon: Icon }) => (
-            <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
-              <Icon size={18} strokeWidth={1.85} aria-hidden="true" /><span>{label}</span>
+        <nav id="panel-navigation" aria-label="Panel menüsü" className="side-nav" data-role={user.role}>
+          <span className="nav-label">Menü</span>
+          {navigation[user.role].map(({ id, label, short, icon: Icon }) => (
+            <button type="button" key={id} title={label} aria-label={label} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
+              <Icon size={18} strokeWidth={1.85} aria-hidden="true" /><span className={short ? "nav-full" : undefined}>{label}</span>
+              {short && <span className="nav-short">{short}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-footer">
-          <button type="button" onClick={() => setSection("password")}>Parolayı değiştir</button>
-          <button type="button" disabled={busy} onClick={signOut}><LogOut size={18} aria-hidden="true" />{busy ? "Çıkış yapılıyor…" : "Çıkış yap"}</button>
+          <button type="button" title="Parolayı değiştir" aria-current={section === "password" ? "page" : undefined} onClick={() => setSection("password")}>
+            <KeyRound size={18} aria-hidden="true" /><span>Parolayı değiştir</span>
+          </button>
+          <button type="button" title="Çıkış yap" disabled={busy} onClick={signOut}>
+            <LogOut size={18} aria-hidden="true" /><span>{busy ? "Çıkış yapılıyor…" : "Çıkış yap"}</span>
+          </button>
         </div>
       </aside>
 
       <div className="dashboard-body">
         <header className="topbar">
-          <div className="topbar-context"><span>{roleLabel} paneli</span><i>/</i><strong>{section === "password" ? "Parolayı değiştir" : currentPage?.label}</strong></div>
+          <div className="topbar-context">
+            <button type="button" className="icon-button menu-button" aria-label={compact ? "Menüyü genişlet" : "Menüyü daralt"} aria-expanded={!compact} aria-controls="panel-navigation" onClick={() => setCompact(!compact)}>
+              <PanelLeft size={19} aria-hidden="true" />
+            </button>
+            <span>{roleLabel} paneli</span>
+            <ChevronRight size={15} aria-hidden="true" />
+            <strong>{section === "password" ? "Parolayı değiştir" : currentPage?.label}</strong>
+          </div>
+          <ThemePicker />
           <div className="topbar-user" title={user.email}>
             <span className="topbar-avatar" aria-hidden="true">{initials || <UserRound size={18} />}</span>
             <span className="topbar-user-text"><strong>{user.name}</strong><small>{roleLabel}</small></span>
@@ -323,7 +348,7 @@ export default function Home() {
     };
   }, []);
 
-  if (loading) return <main className="loading-screen"><Brand dark /><p role="status">Oturum kontrol ediliyor…</p></main>;
+  if (loading) return <main className="loading-screen"><Brand /><p role="status">Oturum kontrol ediliyor…</p></main>;
   if (!user) return <Login initialIssue={issue} onSuccess={(account) => { setIssue(""); setUser(account); }} />;
   return <Dashboard key={user.id} user={user} onLogout={() => setUser(null)} />;
 }

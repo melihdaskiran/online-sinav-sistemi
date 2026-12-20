@@ -1,0 +1,98 @@
+.admin-heading, .admin-directory .panel-title, .admin-audit > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.admin-counts, .admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.admin-layout {
+  display: grid;
+  grid-template-columns: minmax(17rem, .9fr) minmax(0, 1.65fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+#first-password-info { margin-top: -.55rem; }
+.admin-directory, .admin-audit { container-type: inline-size; }
+.admin-directory .panel-title span, .admin-audit > header span { font-size: .81rem; font-variant-numeric: tabular-nums; }
+.admin-filters { display: grid; grid-template-columns: minmax(0, 1fr) 8.6rem; gap: .65rem; }
+.admin-search { position: relative; }
+.admin-search > svg { position: absolute; top: 50%; left: .85rem; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.field.admin-search input[type="search"] { padding-left: 2.45rem; }
+.admin-empty { display: grid; justify-items: center; gap: .75rem; color: var(--muted); padding: 2rem 0 1rem; text-align: center; }
+.admin-accounts, .admin-audit ol { list-style: none; margin: .95rem 0 0; padding: 0; }
+.admin-accounts li, .admin-audit li {
+  display: grid;
+  align-items: center;
+  gap: .85rem;
+  border-top: 1px solid var(--line);
+  padding-block: 1rem;
+  font-size: .88rem;
+  overflow-wrap: anywhere;
+}
+.admin-accounts li { grid-template-columns: auto minmax(0, 1fr) auto 5.4rem; }
+.admin-accounts li:last-child, .admin-audit li:last-child { padding-bottom: 0; }
+.admin-accounts strong, .admin-audit strong { font-weight: 660; }
+.admin-avatar, .admin-event {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  color: var(--primary);
+  background: var(--accent);
+  font-size: .8rem;
+  font-weight: 700;
+}
+.admin-avatar[data-role="instructor"], .admin-event[data-action="account_enabled"] { background: var(--success-bg); color: var(--success); }
+.admin-avatar[data-role="admin"], .admin-event[data-action="recovery_issued"] { background: var(--warning-bg); color: var(--warning); }
+.admin-event[data-action="account_disabled"] { background: var(--danger-bg); color: var(--danger); }
+.admin-person > div { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+.admin-person span { border-radius: 5px; background: var(--soft); padding: .08rem .42rem; font-weight: 600; font-size: .72rem; color: var(--muted); }
+.admin-person p, .admin-audit time { display: block; margin-top: .2rem; color: var(--muted); font-size: .81rem; }
+.admin-current { justify-self: end; font-size: .81rem; }
+.admin-actions { justify-content: end; gap: .35rem; }
+.admin-actions .button { min-height: 40px; padding: .5rem; width: 40px; }
+.admin-actions .button span { display: none; }
+
+.admin-backdrop { position: fixed; inset: 0; z-index: 50; background: rgb(10 12 35 / 55%); }
+.admin-dialog {
+  position: fixed;
+  z-index: 51;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: .85rem;
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.admin-dialog .question-actions { margin-top: .25rem; }
+.admin-dialog input[readonly] { font-family: ui-monospace, monospace; }
+
+.admin-audit .admin-search { width: min(100%, 21rem); }
+.admin-audit li { grid-template-columns: auto minmax(0, .9fr) minmax(0, 1.4fr); }
+.admin-event { border-radius: 12px; }
+.admin-audit dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.admin-audit dt { color: var(--muted); font-size: .75rem; }
+.admin-audit dd { font-weight: 550; }
+
+@media (max-width: 990px) {
+  .admin-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 31rem) {
+  .admin-accounts li { grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem .6rem; }
+  .admin-actions, .admin-current { grid-column: 1 / -1; }
+  .admin-actions .button { width: auto; flex: 1 1 auto; min-height: 44px; font-size: .78rem; gap: .35rem; }
+  .admin-actions .button span { display: inline; }
+}
+@container (max-width: 23rem) {
+  .admin-filters { grid-template-columns: minmax(0, 1fr); }
+  .admin-accounts li { grid-template-columns: auto minmax(0, 1fr); }
+  .admin-accounts li > .status-pill { grid-column: 2; justify-self: start; }
+}
+@container (max-width: 40rem) {
+  .admin-audit li { grid-template-columns: auto minmax(0, 1fr); }
+  .admin-audit dl { grid-column: 1 / -1; }
+}

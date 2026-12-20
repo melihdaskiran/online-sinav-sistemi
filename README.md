@@ -14,7 +14,13 @@
 | --- | --- | --- |
 | <a href="docs/screenshots/ogrenci-atama.jpg"><img src="docs/screenshots/ogrenci-atama.jpg" alt="Sınava öğrenci arama ve seçme paneli" height="224"></a> | <a href="docs/screenshots/adaptif-sinav.jpg"><img src="docs/screenshots/adaptif-sinav.jpg" alt="Adaptif sınavda soru, cevap seçenekleri ve süre" height="224"></a> | <a href="docs/screenshots/risk-inceleme.jpg"><img src="docs/screenshots/risk-inceleme.jpg" alt="Eğitmen panelinde risk puanı ve zaman damgalı olay" height="224"></a> |
 
-Görseller sentetik demo hesaplarıyla alınmıştır.
+Görseller ayrı bir PostgreSQL test veritabanında oluşturulan hesaplarla alınmıştır.
+
+### Görünüm ve gezinme
+
+Giriş ekranında ve tüm panellerin üst çubuğunda üç tema seçeneği bulunur. **Sistem** cihazın görünümünü izler. **Açık** ve **Koyu** seçimleri tarayıcıda saklanır ve aynı siteye açık diğer sekmelere yansır. Tarayıcı yerel depolamayı engelliyorsa seçim sayfa yenilenene kadar geçerli kalır.
+
+Masaüstünde sol menü daraltılabilir. Telefonda bölümler üstte listelenir. Öğrenci paneli devam eden sınavı ilk sıraya alır. Soru uzunsa süre ve ilerleme kaydırma sırasında üstte kalır. **Sınavı bitir…** erken teslim için ayrı bir onay açar ve kaç sorunun boş sayılacağını gösterir.
 
 ## Neler çalışıyor?
 

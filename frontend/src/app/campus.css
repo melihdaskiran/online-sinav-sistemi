@@ -1,0 +1,50 @@
+.campus-scene {
+  --horizon: #ffd9b0;
+  --sky: #9398f5;
+  --dawn: #ffc4cd;
+  --glow: #fff8ce;
+  --cloud: #fff0db;
+  --peaks: #bb9bda;
+  --ridge: #8e80d2;
+  --forest: #675cb1;
+  --roof: #494189;
+  --roof-light: #7461b7;
+  --brick: #ecacac;
+  --stone: #ffe1bd;
+  --shade: #bf8caa;
+  --glass: #504780;
+  --light: #fff0ae;
+  --meadow: #9475c1;
+  --path: #ffd0b5;
+  --garden: #5e4a9a;
+  --leaves: #ef9c90;
+  --trees: #403578;
+  --near: #282755;
+}
+[data-theme=dark] .campus-scene {
+  --horizon: #e99ab8;
+  --sky: #19194c;
+  --dawn: #6b5ec0;
+  --glow: #ffefd8;
+  --cloud: #d6b3ec;
+  --peaks: #7061b7;
+  --ridge: #544993;
+  --forest: #393578;
+  --roof: #22204b;
+  --roof-light: #484282;
+  --brick: #63609b;
+  --stone: #ab97c1;
+  --shade: #3b376c;
+  --glass: #282555;
+  --light: #ffd693;
+  --meadow: #4c4389;
+  --path: #bf93bb;
+  --garden: #302963;
+  --leaves: #7865ab;
+  --trees: #242053;
+  --near: #141434;
+}
+.campus-scene .night { display: none; }
+[data-theme=dark] .campus-scene .night { display: initial; }
+[data-theme=dark] .campus-scene .day { display: none; }
+[data-theme=dark] .campus-scene .clouds { opacity: .13; }

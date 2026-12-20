@@ -8,8 +8,8 @@ import { api, ApiError, errorMessage } from "./api";
 type Question = { id: string; prompt: string; topic: string; options: string[] };
 type AnswerChoice = { questionId: string; optionIndex: number };
 type AnswerDraft = AnswerChoice & { version: number };
-type PendingAnswer = AnswerChoice & { requestId: string };
-type DraftStatus = "idle" | "saving" | "saved" | "conflict" | "failed";
+type PendingAnswer = { questionId: string; expectedVersion: number; requestId: string };
+type DraftStatus = "idle" | "waiting" | "saving" | "retrying" | "saved" | "conflict" | "failed";
 type DraftQueue = {
   questionId: string;
   saved: AnswerDraft | null;
@@ -17,6 +17,9 @@ type DraftQueue = {
   uncertain: AnswerChoice | null;
   refresh: boolean;
   controller: AbortController | null;
+  writing?: Promise<boolean>;
+  retryTimer?: number;
+  retries: number;
 };
 type EventType = "tab_hidden" | "fullscreen_exit" | "connection_restored";
 
@@ -67,10 +70,12 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
   const savedOption = answerDraft?.optionIndex;
   const savedVersion = answerDraft?.version;
 
-  const flush = useCallback(async () => {
-    const run = queue.current;
-    if (!run || run.controller || (!run.desired && !run.refresh)) return;
-
+  const persist = useCallback(async function persist(run: DraftQueue): Promise<boolean> {
+    window.clearTimeout(run.retryTimer);
+    if (!navigator.onLine) {
+      setStatus("waiting");
+      return false;
+    }
     const controller = new AbortController();
     run.controller = controller;
     const current = () => queue.current === run && run.controller === controller;
@@ -87,19 +92,16 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
       while (run.desired || run.refresh) {
         if (run.refresh) {
           const next = await request(path);
-          if (!current()) return;
+          if (!current()) return false;
           run.refresh = false;
           run.desired = null;
           run.uncertain = null;
           run.saved = next.answerDraft ?? null;
-          const pending = pendingAnswer(cacheKey);
-          if (pending?.questionId === run.questionId && pending.optionIndex !== run.saved?.optionIndex) {
-            sessionStorage.removeItem(cacheKey);
-          }
+          sessionStorage.removeItem(cacheKey);
           setChoice(run.saved);
           setStatus("conflict");
           if (next.status !== "active" || next.currentQuestion?.id !== run.questionId) onSession(next);
-          return;
+          return false;
         }
 
         // Retry a request whose response was lost before sending a newer local choice.
@@ -113,7 +115,7 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
             method: "PUT", body: JSON.stringify({ ...outgoing, expectedVersion }),
           });
         } catch (error) {
-          if (!current()) return;
+          if (!current()) return false;
           if (error instanceof ApiError && error.status === 409) {
             run.refresh = true;
             continue;
@@ -121,10 +123,10 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
           throw error;
         }
 
-        if (!current()) return;
+        if (!current()) return false;
         if (next.status !== "active" || next.currentQuestion?.id !== run.questionId) {
           onSession(next);
-          return;
+          return false;
         }
         if (!next.answerDraft) throw new Error("Taslak kaydı doğrulanamadı.");
         if (next.answerDraft.version > expectedVersion + 1) {
@@ -135,30 +137,52 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
         run.uncertain = null;
         if (run.desired?.optionIndex === run.saved.optionIndex) run.desired = null;
       }
+      run.retries = 0;
       setStatus("saved");
-    } catch {
-      if (current()) setStatus("failed");
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      if (!navigator.onLine) {
+        setStatus("waiting");
+      } else if (run.retries < 3 && (!(error instanceof ApiError) || error.status >= 500)) {
+        // A dropped response may leave the browser online, with no reconnect event.
+        setStatus("retrying");
+        run.retryTimer = window.setTimeout(() => {
+          if (queue.current === run && !run.controller) run.writing = persist(run);
+        }, 1000 * 2 ** run.retries++);
+      } else {
+        setStatus("failed");
+      }
+      return false;
     } finally {
       if (run.controller === controller) run.controller = null;
     }
   }, [cacheKey, onSession, path]);
 
+  const flush = useCallback(() => {
+    const run = queue.current;
+    if (!run || run.controller || (!run.desired && !run.refresh)) return;
+    run.retries = 0;
+    run.writing = persist(run);
+  }, [persist]);
+
   useEffect(() => {
     const pending = pendingAnswer(cacheKey);
-    if (pending && pending.questionId !== questionId) sessionStorage.removeItem(cacheKey);
+    if (pending && (pending.questionId !== questionId || pending.expectedVersion !== savedVersion)) {
+      sessionStorage.removeItem(cacheKey);
+    }
     if (!questionId) return;
 
     const saved = savedQuestionId === questionId && savedOption !== undefined && savedVersion !== undefined
       ? { questionId, optionIndex: savedOption, version: savedVersion } : null;
-    const run: DraftQueue = { questionId, saved, desired: null, uncertain: null, refresh: false, controller: null };
+    const run: DraftQueue = { questionId, saved, desired: null, uncertain: null, refresh: false, controller: null, retries: 0 };
     queue.current = run;
-    const initial = pending?.questionId === questionId ? pending : saved;
-    setChoice(initial);
-    setStatus(saved && initial?.optionIndex === saved.optionIndex ? "saved" : "idle");
-    const retryOnReconnect = () => { void flush(); };
-    window.addEventListener("online", retryOnReconnect);
+    setChoice(saved);
+    setStatus(saved ? "saved" : "idle");
+    window.addEventListener("online", flush);
     return () => {
-      window.removeEventListener("online", retryOnReconnect);
+      window.removeEventListener("online", flush);
+      window.clearTimeout(run.retryTimer);
       run.controller?.abort();
       queue.current = null;
     };
@@ -167,26 +191,32 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
   function choose(optionIndex: number) {
     const run = queue.current;
     if (!run || run.questionId !== questionId) return;
-    const pending = pendingAnswer(cacheKey);
-    if (pending?.questionId === run.questionId && pending.optionIndex !== optionIndex) sessionStorage.removeItem(cacheKey);
+    sessionStorage.removeItem(cacheKey);
     const next = { questionId: run.questionId, optionIndex };
     setChoice(next);
     run.desired = next;
-    void flush();
+    flush();
   }
 
-  function stop() {
+  async function confirmationVersion() {
+    const run = queue.current;
+    if (!run || !choice || run.questionId !== choice.questionId) return;
+    // A quick Enter can arrive before the PUT response. Never confirm a replacement
+    // choice loaded after a conflict without a new action by the student.
+    if (run.controller && !(await run.writing)) return;
+    if (queue.current !== run || run.controller || run.refresh || run.desired ||
+        run.saved?.optionIndex !== choice.optionIndex) return;
+    return run.saved.version;
+  }
+
+  function refreshDraft() {
     const run = queue.current;
     if (!run) return;
-    run.controller?.abort();
-    run.controller = null;
-    run.desired = null;
-    run.uncertain = null;
-    run.refresh = false;
-    setStatus("idle");
+    run.refresh = true;
+    flush();
   }
 
-  return { choice: choice?.questionId === questionId ? choice : null, status, choose, stop, retry: flush };
+  return { choice: choice?.questionId === questionId ? choice : null, status, choose, confirmationVersion, refreshDraft, retry: flush };
 }
 
 export function ExamSession({ session, onSession, onLeave }: {
@@ -201,6 +231,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   const [now, setNow] = useState(Date.now);
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const questionPrompt = useRef<HTMLLegendElement>(null);
@@ -208,6 +239,17 @@ export function ExamSession({ session, onSession, onLeave }: {
   const seconds = Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000));
   const localDeadlineReached = seconds === 0;
   const draft = useAnswerDraft(path, cacheKey, active ? question?.id : undefined, session.answerDraft ?? null, onSession);
+  const unsaved = active && ["waiting", "saving", "retrying", "failed"].includes(draft.status);
+
+  useEffect(() => {
+    if (!unsaved) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   useEffect(() => {
     const target = active && question?.id && !confirmed ? questionPrompt.current : statusHeading.current;
@@ -306,13 +348,20 @@ export function ExamSession({ session, onSession, onLeave }: {
       previouslyFullscreen = next;
       setFullscreen(next);
     }
-    function connectionRestored() { report("connection_restored"); }
+    function connectionLost() { setOffline(true); }
+    function connectionRestored() {
+      setOffline(false);
+      report("connection_restored");
+    }
+    setOffline(!navigator.onLine);
     document.addEventListener("visibilitychange", visibilityChanged);
     document.addEventListener("fullscreenchange", fullscreenChanged);
+    window.addEventListener("offline", connectionLost);
     window.addEventListener("online", connectionRestored);
     return () => {
       document.removeEventListener("visibilitychange", visibilityChanged);
       document.removeEventListener("fullscreenchange", fullscreenChanged);
+      window.removeEventListener("offline", connectionLost);
       window.removeEventListener("online", connectionRestored);
     };
   }, [active, path]);
@@ -328,20 +377,27 @@ export function ExamSession({ session, onSession, onLeave }: {
   async function saveAnswer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const { choice } = draft;
-    if (!question || !choice || choice.questionId !== question.id || busy) return;
-    const remembered = pendingAnswer(cacheKey);
-    const outgoing = remembered?.questionId === choice.questionId && remembered.optionIndex === choice.optionIndex
-      ? remembered
-      : { questionId: choice.questionId, optionIndex: choice.optionIndex, requestId: requestId() };
-    draft.stop();
-    sessionStorage.setItem(cacheKey, JSON.stringify(outgoing));
+    if (!question || !choice || choice.questionId !== question.id || busy || !navigator.onLine) return;
     setBusy(true);
     setIssue("");
     try {
+      const expectedVersion = await draft.confirmationVersion();
+      if (expectedVersion === undefined || !navigator.onLine) return;
+      const remembered = pendingAnswer(cacheKey);
+      const pending = remembered?.questionId === choice.questionId && remembered.expectedVersion === expectedVersion
+        ? remembered
+        : { questionId: choice.questionId, expectedVersion, requestId: requestId() };
+      sessionStorage.setItem(cacheKey, JSON.stringify(pending));
+      const outgoing = { ...pending, optionIndex: choice.optionIndex };
       const next = await api<Session>(`${path}/answers`, { method: "POST", body: JSON.stringify(outgoing) });
       sessionStorage.removeItem(cacheKey);
       onSession(next);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        sessionStorage.removeItem(cacheKey);
+        draft.refreshDraft();
+        return;
+      }
       setIssue(errorMessage(error));
       try {
         const next = await api<Session>(path);
@@ -357,7 +413,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   }
 
   async function submit() {
-    draft.stop();
+    if (busy || !navigator.onLine) return;
     setBusy(true);
     setIssue("");
     try {
@@ -386,10 +442,13 @@ export function ExamSession({ session, onSession, onLeave }: {
 
   const canSubmit = session.answeredCount === session.questionCount || confirmed;
   const chosenOption = draft.choice?.optionIndex;
+  const canConfirm = chosenOption !== undefined && ["saving", "saved", "conflict"].includes(draft.status);
 
   return (
     <div className="session-layout">
-      <button className="button button-secondary link-button" type="button" disabled={busy} onClick={() => onLeave()}><ArrowLeft size={17} aria-hidden="true" /> Sınav listesine dön</button>
+      <button className="button button-secondary link-button" type="button" disabled={busy} onClick={() => {
+        if (!unsaved || window.confirm("Son seçimin sunucuda doğrulanmadı. Sınav listesine dönersen bu seçimi kaybedebilirsin. Devam edilsin mi?")) onLeave();
+      }}><ArrowLeft size={17} aria-hidden="true" /> Sınav listesine dön</button>
       <div className="session-heading">
         <div className="page-heading"><h1>{session.title}</h1><p>{session.mode === "adaptive" ? "Adaptif sınav" : "Sabit sınav"} · {session.answeredCount} / {session.questionCount} yanıt kaydedildi</p></div>
         <div className={`timer${seconds <= 60 ? " timer-warning" : ""}`} aria-label={`Kalan süre ${Math.floor(seconds / 60)} dakika ${seconds % 60} saniye`}>
@@ -398,6 +457,7 @@ export function ExamSession({ session, onSession, onLeave }: {
       </div>
       <progress className="exam-progress" value={session.answeredCount} max={session.questionCount} aria-label="Sınav ilerlemesi" />
       {issue && <p className="inline-alert" role="alert">{issue}</p>}
+      {offline && <p className="inline-alert" role="status">Bağlantı kesildi. Süre işlemeye devam ediyor. Bu sayfayı açık tut ve bağlantı gelince yanıtını onayla.</p>}
       {localDeadlineReached && <p className="inline-alert" role="status">Sınavın bitiş durumu sunucudan kontrol ediliyor.</p>}
       <div className="session-columns">
         {question && !confirmed ? (
@@ -413,15 +473,17 @@ export function ExamSession({ session, onSession, onLeave }: {
               ))}
             </fieldset>
             <p className="table-note answer-draft-status" role="status">
+              {draft.status === "waiting" && "Seçimin bu sekmede bekliyor. Bağlantı gelince taslak kaydı yeniden denenecek."}
               {draft.status === "saving" && "Taslak kaydediliyor…"}
-              {draft.status === "saved" && "Taslak kaydedildi."}
-              {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor."}
+              {draft.status === "retrying" && "Taslak kaydı doğrulanamadı. Otomatik olarak yeniden deneniyor…"}
+              {draft.status === "saved" && "Taslak kaydedildi. Yanıtını kesinleştirmek için onayla."}
+              {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor. Kontrol edip yeniden onayla."}
               {draft.status === "failed" && "Taslak kaydedilemedi."}
             </p>
-            {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void draft.retry()}>Taslağı tekrar kaydet</button>}
+            {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy || offline} onClick={draft.retry}>Tekrar dene</button>}
             <div className="question-actions">
-              <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
-              <button className="button button-primary" disabled={chosenOption === undefined || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Kaydet ve teslim et" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
+              <button className="button button-secondary" type="button" disabled={busy || offline} onClick={() => setConfirmed(true)}>Sınavı bitir…</button>
+              <button className="button button-primary" disabled={!canConfirm || offline || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Kaydet ve teslim et" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>
             </div>
           </form>
         ) : (
@@ -430,7 +492,7 @@ export function ExamSession({ session, onSession, onLeave }: {
             <p className="muted">{question ? `${session.questionCount - session.answeredCount} soruya yanıt vermedin. Sınavı gönderdiğinde oturum kapanır.` : "Oturumu tamamlamak için sınavı gönder."}</p>
             <div className="question-actions">
               {question && <button className="button button-secondary" type="button" disabled={busy} onClick={() => setConfirmed(false)}>Sınava dön</button>}
-              <button className="button button-primary" type="button" disabled={busy || !canSubmit} onClick={submit}>{busy ? "Gönderiliyor…" : "Sınavı gönder"}<ArrowRight size={16} aria-hidden="true" /></button>
+              <button className="button button-primary" type="button" disabled={busy || offline || !canSubmit} onClick={submit}>{busy ? "Gönderiliyor…" : "Sınavı gönder"}<ArrowRight size={16} aria-hidden="true" /></button>
             </div>
           </section>
         )}

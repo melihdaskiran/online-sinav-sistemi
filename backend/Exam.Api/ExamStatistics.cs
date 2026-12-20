@@ -5,16 +5,11 @@ internal static class ExamStatistics
     public static ExamReportView Create(ExamDefinition exam, ExamSession[] sessions, List<ExamUser> users)
     {
         var summary = CreateSummary(exam, sessions);
-        var attempts = sessions.Select(session => new AttemptReport(
-            session.Id,
-            users.Single(user => user.Id == session.StudentId).Name,
-            session.Status,
-            session.CompletedAt.HasValue ? ExamService.CalculateResult(session, exam).Score : null,
-            Math.Min(100, session.Events.Sum(Weight)),
-            session.ReviewStatus,
-            session.Events.ToArray())).ToArray();
+        var names = users.ToDictionary(user => user.Id, user => user.Name);
+        var analysis = new AttemptAnalysis(exam);
+        var attempts = sessions.Select(session => analysis.Describe(session, names[session.StudentId])).ToArray();
         return new ExamReportView(summary.AttemptCount, summary.CompletedCount, summary.Mean, summary.Median, summary.StdDev,
-            summary.Distribution, summary.Questions, attempts, summary.ResultsPublishedAt);
+            summary.Distribution, summary.Questions, attempts, summary.ResultsPublishedAt, summary.AssignedCount, summary.Mode);
     }
 
     public static ExamReportSummaryView CreateSummary(ExamDefinition exam, ExamSession[] sessions)
@@ -55,7 +50,7 @@ internal static class ExamStatistics
         };
 
         return new ExamReportSummaryView(sessions.Length, completed.Length, Round(mean), Round(Median(scores)),
-            Round(deviation), distribution, questions, exam.ResultsPublishedAt);
+            Round(deviation), distribution, questions, exam.ResultsPublishedAt, exam.Assignments.Count, exam.Mode);
     }
 
     private sealed record CompleteAttempt(Dictionary<string, bool> CorrectByQuestion, int CorrectCount);
@@ -104,12 +99,4 @@ internal static class ExamStatistics
     }
 
     private static double? Round(double? value) => value.HasValue ? Math.Round(value.Value, 2) : null;
-
-    private static int Weight(SecurityEvent item) => item.Type switch
-    {
-        "tab_hidden" => 5,
-        "fullscreen_exit" => 10,
-        "parallel_login" => 15,
-        _ => 0
-    };
 }

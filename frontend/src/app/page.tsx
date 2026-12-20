@@ -96,6 +96,18 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [retryAt, setRetryAt] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+
+  useEffect(() => {
+    if (!retryAt) return;
+    const interval = window.setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (seconds === 0) setRetryAt(0);
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [retryAt]);
 
   async function signIn(nextEmail: string, nextPassword: string) {
     setError("");
@@ -107,7 +119,12 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
         body: JSON.stringify({ email: nextEmail, password: nextPassword }),
       }));
     } catch (issue) {
-      setError(errorMessage(issue));
+      if (issue instanceof ApiError && issue.retryAfterSeconds) {
+        setRemaining(issue.retryAfterSeconds);
+        setRetryAt(Date.now() + issue.retryAfterSeconds * 1000);
+      } else {
+        setError(errorMessage(issue));
+      }
     } finally {
       setPassword("");
       setBusy(false);
@@ -116,7 +133,7 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void signIn(email.trim(), password);
+    if (!busy && !remaining) void signIn(email.trim(), password);
   }
 
   return (
@@ -152,8 +169,9 @@ function Login({ initialIssue, onSuccess }: { initialIssue: string; onSuccess: (
             </label>
             {error && <p className="inline-alert" role="alert">{error}</p>}
             {notice && <p className="inline-alert" role="status">{notice}</p>}
-            <button className="button button-primary login-submit" disabled={busy}>
-              {busy ? "Oturum açılıyor…" : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
+            {remaining > 0 && <p className="inline-alert" role="status">Giriş sınırına ulaşıldı. Sayaç bittiğinde parolanızı yeniden girip oturum açabilirsiniz.</p>}
+            <button className="button button-primary login-submit" disabled={busy || remaining > 0}>
+              {busy ? "Oturum açılıyor…" : remaining ? `Tekrar denemeye ${remaining} sn` : "Oturum aç"}<ArrowRight size={17} aria-hidden="true" />
             </button>
           </form>
           <button className="button button-secondary login-action" type="button" disabled={busy} onClick={() => {

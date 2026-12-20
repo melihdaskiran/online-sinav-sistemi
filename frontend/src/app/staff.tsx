@@ -538,6 +538,9 @@ function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }
   return (
     <>
       <div className="stat-grid">
+        <Stat label="Atanan öğrenci" value={report.assignedCount} />
+        <Stat label="Katılım oranı" value={report.participationRate === null ? "—" : "%" + showNumber(100 * report.participationRate)} />
+        <Stat label="Katılmayan öğrenci" value={report.absentCount ?? "—"} />
         <Stat label="Başlatılan oturum" value={report.attemptCount} />
         <Stat label="Tamamlanan oturum" value={report.completedCount} />
         <Stat label="Ortalama puan" value={showNumber(report.mean)} />
@@ -599,7 +602,7 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
         {liveStatus}
         <Panel
           title="Oturum olayları"
-          description="Sekme görünürlüğü kaybı 5, tam ekrandan çıkış 10, iki etkin giriş oturumu 15 puan ekler. Bağlantı olayları puanı etkilemez. Risk puanı eğitmen incelemesine yardımcı olur."
+          description="Olayları ve puan hesabını oturumdan inceleyin. Risk puanı sınav notunu etkilemez. Tamamlanan adaptif sınavlarda soru seçim adımlarını da görebilirsiniz."
         >
           {report.data?.attempts
             ? <RiskAttempts attempts={report.data.attempts} reload={report.reload} />

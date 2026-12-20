@@ -9,7 +9,7 @@ const adminEmail = process.env.LOAD_ADMIN_EMAIL;
 const adminPassword = process.env.LOAD_ADMIN_PASSWORD;
 const authMode = process.env.LOAD_AUTH_MODE || 'cold';
 const count = Number(process.env.LOAD_VUS || 50);
-const assignmentLimit = 100;
+const assignmentLimit = 200;
 
 assert.ok(['http:', 'https:'].includes(baseUrl.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(baseUrl.hostname) &&
   !baseUrl.username && !baseUrl.password, 'LOAD_BASE_URL yalıtılmış yerel API adresi olmalı.');

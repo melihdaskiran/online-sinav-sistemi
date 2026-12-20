@@ -263,7 +263,7 @@ internal sealed class PostgresExamStore : IExamStore
                 var users = scope.Kind == ExamStoreScope.Target.InstructorReport
                     ? db.Users.Where(user => user.Id == actorId || sessions.Any(session => session.StudentId == user.Id))
                     : actor;
-                return (users, exams, sessions);
+                return (users, exams.Include(exam => exam.Assignments).AsSplitQuery(), sessions);
             }
             case ExamStoreScope.Target.InstructorSession:
             {

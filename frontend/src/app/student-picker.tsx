@@ -9,7 +9,7 @@ import { RequestFeedback, searchText, type useRequest } from "./staff-ui";
 type GroupOptions = ReturnType<typeof useRequest<StudentGroup[]>>;
 type GroupStudent = StudentGroup["students"][number];
 
-export const maximumExamStudents = 100;
+export const maximumExamStudents = 200;
 const resultsPerPage = 25;
 
 export function normalizeStudentEmails(emails: Iterable<string>) {

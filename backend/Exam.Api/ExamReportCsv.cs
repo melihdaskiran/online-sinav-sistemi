@@ -9,6 +9,13 @@ internal static class ExamReportCsv
     {
         var output = new StringBuilder("\uFEFF");
         Row(output, "Bölüm", "Gösterge", "Değer", "Yanıt sayısı", "Doğru yanıt oranı", "Ortalama süre (sn)", "Ayırt edicilik", "Ayırt edicilik örneklemi");
+        Summary("Atanan öğrenci", report.AssignedCount);
+        Summary("Katılmayan öğrenci", report.AbsentCount);
+        Summary("Katılım oranı", report.ParticipationRate);
+        if (report.Mode == "adaptive")
+        {
+            Row(output, "Yorum", "Adaptif sınavda öğrenciler farklı sorular görebilir. Ham puanları karşılaştırırken soru dağılımını dikkate alın.", "", "", "", "", "", "");
+        }
         Summary("Başlatılan oturum", report.AttemptCount);
         Summary("Tamamlanan oturum", report.CompletedCount);
         Summary("Ortalama", report.Mean);

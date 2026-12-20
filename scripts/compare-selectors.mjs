@@ -88,29 +88,39 @@ async function addQuestions(variant) {
   }
 }
 
-async function createExam(mode) {
+async function createExam(mode, label, participants = cohort) {
   const now = Date.now();
   const body = {
-    title: `Seçici karşılaştırması ${fixture} ${mode}`,
+    title: `Seçici karşılaştırması ${fixture} ${label}`,
     mode,
     durationMinutes: 10,
     topicQuotas: topics.map((topic) => ({ topic, count: questionsPerTopic })),
     opensAt: new Date(now - 60_000).toISOString(),
     closesAt: new Date(now + 1_800_000).toISOString(),
-    studentEmails: cohort.map(({ email }) => email),
+    studentEmails: participants.map(({ email }) => email),
     published: true,
   };
   const exam = await instructor('POST', '/api/exams', { body });
+  assert.equal(exam.mode, mode);
   assert.equal(exam.questionCount, questionsPerExam);
-  return exam;
+  return { ...exam, pool: new Map(items) };
 }
 
-// Freeze one item per level/topic into the fixed exam. The adaptive exam uses those same items plus variants.
+// Freeze the same nine items for both selectors, then compare with a larger adaptive bank.
+// Scripted cases run in their own exam so they do not influence the cohort statistics.
+const cases = [
+  { answers: 'DDDDDDDDD', expected: 'OZZZOOKKK' },
+  { answers: 'YYYYYYYYY', expected: 'OKKKOOZZZ' },
+  { answers: 'DYYDDYYDD', expected: 'OZOKOZZKK' },
+];
 await addQuestions(0);
-const fixed = await createExam('fixed');
+const fixed = await createExam('fixed', 'Sabit');
+const adaptiveLimited = await createExam('adaptive', 'Adaptif, aynı havuz');
+const scenarios = await createExam('adaptive', 'Cevap örüntüleri', cohort.slice(0, cases.length));
 await addQuestions(1);
 await addQuestions(2);
-const adaptive = await createExam('adaptive');
+const adaptive = await createExam('adaptive', 'Adaptif, geniş havuz');
+const experiments = { fixed, adaptiveLimited, adaptive };
 
 function simulatedAnswer(participant, item, occurrence) {
   const key = JSON.stringify([seed, participant.index, item.topicIndex, item.difficulty, occurrence]);
@@ -119,51 +129,117 @@ function simulatedAnswer(participant, item, occurrence) {
   return uniform < probability;
 }
 
-async function attempt(student, participant, exam) {
+async function attempt(student, participant, exam, pattern) {
   let session = await student('POST', `/api/exams/${exam.id}/sessions`);
   assert.equal(session.status, 'active');
   assert.equal(session.answeredCount, 0);
   const topicCounts = topics.map(() => 0);
   const levelCounts = Object.fromEntries(levels.map((level) => [level, 0]));
   const occurrences = new Map();
-  const seen = new Set();
+  const remaining = new Map(exam.pool);
+  const selected = [];
+  const selectionSteps = [];
+  let target = 0;
   let correctCount = 0;
   let totalDistance = 0;
   for (let index = 0; index < questionsPerExam; index++) {
     const questionId = session.currentQuestion?.id;
-    const item = items.get(questionId);
-    assert.ok(item && !seen.has(questionId), 'Her soru havuzdan ve yalnızca bir kez seçilmeli.');
-    if (exam.mode === 'adaptive' && index === 0) assert.equal(item.difficulty, 'medium');
-
-    seen.add(questionId);
+    const item = remaining.get(questionId);
+    assert.ok(item, 'Her soru sınavın kendi havuzundan ve yalnızca bir kez seçilmeli.');
+    assert.equal(item.topicIndex, index % topics.length, 'Konu sırası kotalara uygun ilerlemeli.');
+    assert.equal(session.currentQuestion.topic, topics[item.topicIndex]);
+    const level = difficultyValue[item.difficulty];
+    if (exam.mode === 'adaptive') {
+      const distances = [...remaining.values()]
+        .filter((candidate) => candidate.topicIndex === item.topicIndex)
+        .map((candidate) => Math.abs(difficultyValue[candidate.difficulty] - target));
+      assert.equal(Math.abs(level - target), Math.min(...distances),
+        `${index + 1}. adımda hedefe en yakın kullanılmamış soru seçilmeli.`);
+    }
+    remaining.delete(questionId);
+    selected.push(questionId);
     topicCounts[item.topicIndex]++;
     levelCounts[item.difficulty]++;
     const itemKey = `${item.topicIndex}-${item.difficulty}`;
     const occurrence = (occurrences.get(itemKey) ?? 0) + 1;
     occurrences.set(itemKey, occurrence);
-    const correct = simulatedAnswer(participant, item, occurrence);
+    const correct = pattern ? pattern[index] === 'D' : simulatedAnswer(participant, item, occurrence);
+    if (exam.mode === 'adaptive') {
+      selectionSteps.push({
+        position: index + 1,
+        topic: topics[item.topicIndex],
+        targetDifficulty: levels[target + 1],
+        selectedDifficulty: item.difficulty,
+        correct,
+      });
+      target = Math.max(-1, Math.min(1, level + (correct ? 1 : -1)));
+    }
     correctCount += Number(correct);
-    totalDistance += Math.abs(difficultyValue[item.difficulty] - participant.ability);
+    totalDistance += Math.abs(level - participant.ability);
     const optionIndex = correct ? item.correctIndex : (item.correctIndex + 1) % session.currentQuestion.options.length;
     session = await student('POST', `/api/sessions/${session.id}/answers`, {
       body: { questionId, optionIndex, requestId: randomUUID() },
     });
     assert.equal(session.answeredCount, index + 1);
+    assert.equal(session.status, index + 1 === questionsPerExam ? 'submitted' : 'active');
   }
   assert.deepEqual(topicCounts, topics.map(() => questionsPerTopic));
   assert.equal(session.currentQuestion, null);
-  const completed = await student('POST', `/api/sessions/${session.id}/submit`);
-  assert.equal(completed.status, 'submitted');
-  assert.equal(completed.result, null);
-  return { ability: participant.ability, levelCounts, correctCount, totalDistance };
+  assert.equal(session.result, null);
+  return { id: session.id, ability: participant.ability, levelCounts, correctCount, totalDistance, selected, selectionSteps };
 }
 
-const records = { fixed: [], adaptive: [] };
+const isFallback = (step) => step.targetDifficulty !== step.selectedDifficulty;
+const symbol = (difficulty) => 'KOZ'[levels.indexOf(difficulty)];
+
+function summarizeTrace(steps) {
+  return {
+    topics: steps.map((step) => topicNames[topics.indexOf(step.topic)]).join(''),
+    answers: steps.map((step) => step.correct ? 'D' : 'Y').join(''),
+    targets: steps.map((step) => symbol(step.targetDifficulty)).join(''),
+    levels: steps.map((step) => symbol(step.selectedDifficulty)).join(''),
+    fallbackSteps: steps.filter(isFallback).map((step) => step.position),
+  };
+}
+
+async function verifiedReport(exam, attempts) {
+  const report = await instructor('GET', `/api/exams/${exam.id}/report`);
+  assert.equal(report.mode, exam.mode);
+  assert.equal(report.assignedCount, attempts.length);
+  assert.equal(report.participationRate, 1);
+  assert.equal(report.absentCount, 0);
+  assert.equal(report.attemptCount, attempts.length);
+  assert.equal(report.completedCount, attempts.length);
+  assert.deepEqual(new Set(report.questions.map(({ id }) => id)), new Set(exam.pool.keys()));
+  const results = new Map(report.attempts.map((result) => [result.id, result]));
+  for (const attempt of attempts) {
+    const result = results.get(attempt.id);
+    assert.ok(result, 'Tamamlanan oturum eğitmen raporuna yansımalı.');
+    assert.equal(result.score, Number((attempt.correctCount * 100 / questionsPerExam).toFixed(2)));
+    assert.deepEqual(result.selectionSteps, attempt.selectionSteps,
+      'Eğitmen raporundaki zorluk dizisi öğrenciye sunulan sorular ve cevaplarla eşleşmeli.');
+  }
+  return report;
+}
+
+const records = Object.fromEntries(Object.keys(experiments).map((name) => [name, []]));
+const scenarioAttempts = [];
 for (const participant of cohort) {
   const student = await login(participant.email, testPassword, 'student');
-  for (const exam of [fixed, adaptive]) {
-    records[exam.mode].push(await attempt(student, participant, exam));
+  for (const [name, exam] of Object.entries(experiments)) {
+    records[name].push(await attempt(student, participant, exam));
   }
+  const scenario = cases[participant.index];
+  if (scenario) {
+    const record = await attempt(student, participant, scenarios, scenario.answers);
+    assert.equal(summarizeTrace(record.selectionSteps).levels, scenario.expected,
+      `Beklenmeyen zorluk dizisi (${scenario.answers})`);
+    scenarioAttempts.push(record);
+  }
+}
+await verifiedReport(scenarios, scenarioAttempts);
+for (const attempt of records.fixed) {
+  assert.deepEqual(attempt.selected, records.fixed[0].selected, 'Sabit sınavın sırası cevaplara göre değişmemeli.');
 }
 
 const round = (value) => Number(value.toFixed(4));
@@ -184,12 +260,18 @@ function summarize(attempts) {
   };
 }
 
-const summary = { seed, cohortSize, questionsPerAttempt: questionsPerExam, questionsPerTopic, modes: {} };
-for (const exam of [fixed, adaptive]) {
-  const attempts = records[exam.mode];
-  const report = await instructor('GET', `/api/exams/${exam.id}/report`);
-  assert.equal(report.attemptCount, cohortSize);
-  assert.equal(report.completedCount, cohortSize);
+const summary = {
+  seed, cohortSize, questionsPerAttempt: questionsPerExam, questionsPerTopic,
+  scenarioChecks: {
+    poolSize: scenarios.pool.size,
+    legend: 'D doğru, Y yanlış, K kolay, O orta, Z zor. Alternatif seçim adımları 1’den başlar.',
+    traces: scenarioAttempts.map((record) => summarizeTrace(record.selectionSteps)),
+  },
+  modes: {},
+};
+for (const [name, exam] of Object.entries(experiments)) {
+  const attempts = records[name];
+  const report = await verifiedReport(exam, attempts);
   const overall = summarize(attempts);
   assert.ok(Math.abs(report.mean - overall.correctRate * 100) < 0.04, 'Simülasyon ve API notları tutarlı olmalı.');
   const selectedItems = report.questions.filter((question) => question.answeredCount > 0);
@@ -202,10 +284,13 @@ for (const exam of [fixed, adaptive]) {
   } else {
     assert.ok(report.questions.every((question) => question.discrimination === null && question.discriminationSampleSize === null));
   }
-  summary.modes[exam.mode] = {
+  summary.modes[name] = {
+    poolSize: exam.pool.size,
     overall,
     byAbility: abilities.map((ability) => ({ ability, ...summarize(attempts.filter((entry) => entry.ability === ability)) })),
     allAttemptsMetTopicQuotas: true,
+    allAttemptsWithoutRepeats: true,
+    fallbackCount: attempts.reduce((count, record) => count + record.selectionSteps.filter(isFallback).length, 0),
     itemsWithDiscrimination: selectedItems.filter((question) => question.discrimination !== null).length,
   };
 }

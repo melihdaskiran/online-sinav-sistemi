@@ -5,7 +5,8 @@ namespace Exam.Api;
 
 internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, ExamTransactionGate transactionGate)
 {
-    private const int MaximumStudents = 100;
+    private const int MaximumGroupSize = 100;
+    private const int MaximumExamStudents = 200;
 
     public async Task<StudentGroupView[]> ListAsync(string instructorId, CancellationToken cancellationToken)
     {
@@ -82,7 +83,7 @@ internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, Ex
     public static HashSet<string> ResolveMembers(ExamState state, string instructorId, string?[]? groupIds,
         string?[]? studentEmails)
     {
-        if (groupIds is { Length: > MaximumStudents } || studentEmails is { Length: > MaximumStudents })
+        if (groupIds is { Length: > 100 } || studentEmails is { Length: > MaximumExamStudents })
         {
             throw AssignmentCountInvalid();
         }
@@ -106,7 +107,7 @@ internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, Ex
             studentIds.UnionWith(group.Members.Select(member => member.StudentId));
         }
 
-        if (studentIds.Count is < 1 or > MaximumStudents)
+        if (studentIds.Count is < 1 or > MaximumExamStudents)
         {
             throw AssignmentCountInvalid();
         }
@@ -120,7 +121,7 @@ internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, Ex
 
     private static HashSet<string> NormalizeGroupEmails(string?[]? rawEmails)
     {
-        if (rawEmails is null || rawEmails.Length > MaximumStudents)
+        if (rawEmails is null || rawEmails.Length > MaximumGroupSize)
         {
             throw new ApiError(400, "Grup için en fazla 100 öğrenci e-posta adresi girin.");
         }
@@ -178,5 +179,5 @@ internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, Ex
 
     private static ApiError GroupNotFound() => new(404, "Öğrenci grubu bulunamadı.");
     private static ApiError UnknownStudent() => new(400, "Her e-posta etkin bir öğrenci hesabına ait olmalıdır.");
-    private static ApiError AssignmentCountInvalid() => new(400, "Sınav için 1–100 öğrenci atanmalıdır.");
+    private static ApiError AssignmentCountInvalid() => new(400, $"Sınav için 1–{MaximumExamStudents} öğrenci atanmalıdır.");
 }

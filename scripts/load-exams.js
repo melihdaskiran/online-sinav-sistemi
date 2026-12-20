@@ -59,7 +59,7 @@ const accounts = new SharedArray('sınava atanmış öğrenciler', () => {
 });
 
 const completedAttempts = new Rate('exam_attempt_completed');
-const routeMetrics = Object.fromEntries(['login', 'start', 'answer'].map((route) => [route, {
+const routeMetrics = Object.fromEntries(['login', 'start', 'draft', 'answer'].map((route) => [route, {
   latency: new Trend(`exam_${route}_duration`, true),
   failure: new Rate(`exam_${route}_failed`),
 }]));
@@ -97,8 +97,8 @@ function loginOutcome(response) {
   return 'other_http';
 }
 
-function post(path, name, body, cookie) {
-  const response = http.post(`${baseUrl}${path}`, body ? JSON.stringify(body) : null, {
+function send(path, name, body, cookie) {
+  const response = http.request(name === 'draft' ? 'PUT' : 'POST', `${baseUrl}${path}`, body ? JSON.stringify(body) : null, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
@@ -128,12 +128,12 @@ export default function () {
   try {
     if (!account) fail('Bu VU için öğrenci kaydı bulunamadı.');
     if (authMode === 'cold') {
-      const user = post('/api/auth/login', 'login', { email: account.email, password: account.password });
+      const user = send('/api/auth/login', 'login', { email: account.email, password: account.password });
       if (user.role !== 'student') fail('Yük testi bir öğrenci hesabı gerektirir.');
     }
     const cookie = authMode === 'warm' ? account.cookie : undefined;
 
-    let session = post(`/api/exams/${account.examId}/sessions`, 'start', undefined, cookie);
+    let session = send(`/api/exams/${account.examId}/sessions`, 'start', undefined, cookie);
     if (session.status !== 'active' || session.answeredCount !== 0 || !session.id ||
         !Number.isInteger(session.questionCount) || session.questionCount < 1 || session.questionCount > 60) {
       fail('Sınav katılıma açık ve bu kullanıcı için yeni bir oturum olmalı.');
@@ -145,9 +145,14 @@ export default function () {
         fail('Sınav oturumu beklenen soruyu döndürmedi.');
       }
       if (thinkSeconds > 0) sleep(thinkSeconds);
-      session = post(`/api/sessions/${id}/answers`, 'answer', {
-        questionId: question.id,
-        optionIndex: (vuId + index) % question.options.length,
+      const choice = { questionId: question.id, optionIndex: (vuId + index) % question.options.length };
+      const draft = send(`/api/sessions/${id}/answer-draft`, 'draft', { ...choice, expectedVersion: 0 }, cookie);
+      if (draft.answerDraft?.version !== 1 || draft.answerDraft?.questionId !== choice.questionId ||
+          draft.answerDraft?.optionIndex !== choice.optionIndex || draft.answeredCount !== index) {
+        fail('Seçim beklenen taslağa kaydedilemedi.');
+      }
+      session = send(`/api/sessions/${id}/answers`, 'answer', {
+        ...choice, expectedVersion: draft.answerDraft.version,
         requestId: `load-${vuId}-${index}`,
       }, cookie);
       if (session.answeredCount !== index + 1) fail('Cevap kaydı beklenen sırada ilerlemedi.');

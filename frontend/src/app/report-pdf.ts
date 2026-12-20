@@ -3,6 +3,9 @@ import { formatDate } from "./staff-ui";
 
 export type ReportStatistics = {
   resultsPublishedAt: string | null;
+  assignedCount: number;
+  absentCount: number | null;
+  participationRate: number | null;
   attemptCount: number;
   completedCount: number;
   mean: number | null;
@@ -65,6 +68,9 @@ function documentDefinition(title: string, fixed: boolean, report: ReportStatist
       { text: `${fixed ? "Sabit sınav" : "Adaptif sınav"} · ${report.resultsPublishedAt ? `Sonuç yayımı ${formatDate(report.resultsPublishedAt)}` : "Sonuçlar henüz yayımlanmadı"}`, style: "note" },
       { text: "Sınav özeti", style: "section" },
       reportTable(["Gösterge", "Değer"], [
+        ["Atanan öğrenci", number(report.assignedCount)],
+        ["Katılmayan öğrenci", number(report.absentCount)],
+        ["Katılım oranı", report.participationRate === null ? "—" : `%${number(report.participationRate * 100)}`],
         ["Başlatılan oturum", number(report.attemptCount)],
         ["Tamamlanan oturum", number(report.completedCount)],
         ["Ortalama puan", number(report.mean)],

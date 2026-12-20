@@ -3,16 +3,20 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { api, errorMessage } from "./api";
-import { formatDate, MutationFeedback, searchText, type FormState } from "./staff-ui";
+import { MutationFeedback, searchText, type FormState } from "./staff-ui";
 
 const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu" };
 const reviewLabels = { pending: "Bekliyor", reviewed: "İncelendi" };
-const eventLabels: Record<string, string> = {
-  tab_hidden: "Sekme görünürlüğü kayboldu",
-  fullscreen_exit: "Tam ekrandan çıkıldı",
-  connection_restored: "Bağlantı yeniden kuruldu",
-  parallel_login: "İki etkin giriş oturumu",
+const eventLabels: Record<string, { name: string; description: string }> = {
+  tab_hidden: { name: "Sekmenin gizlenmesi", description: "Sekme görünürlüğü kayboldu" },
+  fullscreen_exit: { name: "Tam ekrandan çıkış", description: "Tam ekrandan çıkıldı" },
+  connection_restored: { name: "Bağlantı (teknik olay)", description: "Bağlantı yeniden kuruldu" },
+  parallel_login: { name: "Eşzamanlı giriş", description: "İki etkin giriş oturumu" },
 };
+const eventTime = new Intl.DateTimeFormat("tr-TR", {
+  dateStyle: "medium", timeStyle: "medium", timeZone: "Europe/Istanbul",
+});
+const levels = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 const batchSize = 20;
 
 export type RiskAttempt = {
@@ -22,7 +26,79 @@ export type RiskAttempt = {
   riskScore: number;
   reviewStatus: keyof typeof reviewLabels;
   events: { id: string; type: string; at: string }[];
+  riskFactors: { type: string; count: number; weight: number }[];
+  selectionSteps: {
+    position: number;
+    topic: string;
+    targetDifficulty: keyof typeof levels;
+    selectedDifficulty: keyof typeof levels;
+    correct: boolean | null;
+  }[];
 };
+
+function RiskDetails({ attempt }: { attempt: RiskAttempt }) {
+  const total = attempt.riskFactors.reduce((sum, factor) => sum + factor.count * factor.weight, 0);
+  return (
+    <details>
+      <summary>{attempt.events.length} olay · Risk hesabı<span className="sr-only"> · {attempt.studentName}</span></summary>
+      <div className="mb-3 rounded-lg bg-secondary p-3">
+        <dl className="grid gap-2">
+          {attempt.riskFactors.map(({ type, count, weight }) => (
+            <div className="flex flex-wrap justify-between gap-x-3" key={type}>
+              <dt>{eventLabels[type]?.name ?? type}</dt>
+              <dd className="font-semibold tabular-nums">{count} × {weight} = {count * weight} puan</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 border-t border-input pt-2">
+          {total > attempt.riskScore
+            ? `Toplam ${total} puan. Üst sınır uygulandığında risk puanı ${attempt.riskScore}.`
+            : `Toplam ${attempt.riskScore} / 100`}
+        </p>
+      </div>
+      <h4 className="font-semibold">Olay zaman çizelgesi</h4>
+      <ul>
+        {attempt.events.map(event => (
+          <li key={event.id}>
+            {eventLabels[event.type]?.description ?? event.type} ·{" "}
+            <time className="muted" dateTime={event.at}>{eventTime.format(new Date(event.at))}</time>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function SelectionDetails({ attempt }: { attempt: RiskAttempt }) {
+  return (
+    <details>
+      <summary>
+        Adaptif soru seçimi · {attempt.selectionSteps.length} soru
+        <span className="sr-only"> · {attempt.studentName}</span>
+      </summary>
+      <p className="muted">İlk hedef orta düzeydir. Sonraki hedef, seçilen sorunun zorluğuna ve verilen cevaba göre belirlenir.</p>
+      <ol className="divide-y divide-border marker:font-semibold">
+        {attempt.selectionSteps.map(step => (
+          <li key={step.position} value={step.position} className="py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <strong>{step.topic}</strong>
+              <Badge variant={step.correct ? "success" : "secondary"}>
+                {step.correct === null ? "Yanıtsız" : step.correct ? "Doğru" : "Yanlış"}
+              </Badge>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3">
+              <span>Hedef {levels[step.targetDifficulty]}</span>
+              <span className="font-semibold">Seçilen {levels[step.selectedDifficulty]}</span>
+            </div>
+            {step.targetDifficulty !== step.selectedDifficulty && (
+              <p className="mt-1 text-accent-foreground">Bu konuda hedef düzeyde soru kalmadığı için en yakın düzey seçildi.</p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
 
 export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; reload: () => void }) {
   const [query, setQuery] = useState("");
@@ -121,18 +197,8 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
                 <Badge>Risk {attempt.riskScore} / 100</Badge>
               </header>
               <p className="muted">{statusLabels[attempt.status]} · {reviewLabels[attempt.reviewStatus]}</p>
-              {attempt.events.length ? (
-                <details>
-                  <summary>{attempt.events.length} olay<span className="sr-only"> · {attempt.studentName}</span></summary>
-                  <ul>
-                    {attempt.events.map(event => (
-                      <li key={event.id}>
-                        {eventLabels[event.type] ?? event.type} · <time dateTime={event.at}>{formatDate(event.at)}</time>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : <p className="muted">Olay kaydı yok</p>}
+              {attempt.events.length ? <RiskDetails attempt={attempt} /> : <p className="muted">Olay kaydı yok</p>}
+              {attempt.selectionSteps.length > 0 && <SelectionDetails attempt={attempt} />}
               <Button
                 variant="outline"
                 aria-disabled={formState.pending}

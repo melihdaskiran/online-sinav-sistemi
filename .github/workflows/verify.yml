@@ -94,6 +94,8 @@ jobs:
           curl --fail --silent --show-error --retry 25 --retry-all-errors --retry-delay 1 "$SMOKE_PEER_URL/api/health"
           SMOKE_FRESH_DB=1 SMOKE_DEADLINE=1 SMOKE_LIVE=1 node scripts/smoke.mjs "$BACKEND_URL"
           npm --prefix frontend run test:e2e
+          SIM_ADMIN_EMAIL="$TEST_ADMIN_EMAIL" SIM_ADMIN_PASSWORD="$TEST_ADMIN_PASSWORD" \
+            SIM_BASE_URL="$BACKEND_URL" SIM_COHORT=20 SIM_SEED=2027 node scripts/compare-selectors.mjs
 
   compose:
     runs-on: ubuntu-24.04

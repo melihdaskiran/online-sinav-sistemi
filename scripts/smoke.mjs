@@ -337,7 +337,12 @@ await step('Cevap taslağı iki API arasında kalıcı, sürümlü ve onaydan ö
   await saveDraft(current, first, { status: 409 });
   assert.deepEqual(await student('GET', `/api/sessions/${current.id}`), updated);
 
-  const confirmed = await answer(current, correct);
+  await answer(current, { ...first, expectedVersion: 1, requestId: randomUUID() }, { status: 409 });
+  await answer(current, { ...first, expectedVersion: 2, requestId: randomUUID() }, { status: 409 });
+  await answer(current, correct, { status: 409 });
+  await answer(current, { ...correct, expectedVersion: 1 }, { status: 409 });
+  assert.deepEqual(await reader('GET', `/api/sessions/${current.id}`), updated);
+  const confirmed = await answer(current, { ...correct, expectedVersion: 2 });
   assert.equal(confirmed.answeredCount, 1);
   assert.equal(confirmed.answerDraft, undefined);
   assert.notEqual(confirmed.currentQuestion.id, question.id);
@@ -350,6 +355,22 @@ await step('Cevap taslağı iki API arasında kalıcı, sürümlü ve onaydan ö
   assert.equal(submitted.answeredCount, 1);
   assert.equal(submitted.answerDraft, undefined);
   assert.equal((await report(exam)).attempts.find(({ id }) => id === current.id)?.score, 25);
+});
+
+await step('Katılım oranı atanan öğrenciler üzerinden hesaplanıyor ve özet kişisel veri içermiyor', async () => {
+  const exam = await createExam('adaptive', { access: examAccess(-60_000, 600_000, [studentEmail, otherStudentEmail]) });
+  const path = `/api/exams/${exam.id}/report/summary`;
+  assert.equal((await instructor('GET', path)).participationRate, 0);
+  const session = await startExam(exam);
+  const summary = await instructor('GET', path);
+  assert.equal(summary.assignedCount, 2);
+  assert.equal(summary.absentCount, 1);
+  assert.equal(summary.participationRate, 0.5);
+  assert.equal(summary.completedCount, 0);
+  assert.equal(summary.attempts, undefined);
+  assert.ok(!JSON.stringify(summary).includes(studentEmail));
+  assert.deepEqual((await report(exam)).attempts[0].selectionSteps, []);
+  await student('POST', `/api/sessions/${session.id}/submit`);
 });
 
 const adaptive = await createExam('adaptive');
@@ -475,6 +496,10 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
   assert.deepEqual(await instructor('GET', `/api/exams/${adaptive.id}/report/summary`), summary);
   assert.equal(statistics.attemptCount, 1);
   assert.equal(statistics.completedCount, 1);
+  assert.equal(statistics.assignedCount, 1);
+  assert.equal(statistics.participationRate, 1);
+  assert.equal(statistics.absentCount, 0);
+  assert.match(await instructor('GET', `/api/exams/${adaptive.id}/report.csv`), /Ham puanları karşılaştırırken/);
   assert.equal(statistics.mean, 50);
   assert.equal(statistics.median, 50);
   assert.equal(statistics.stdDev, 0);
@@ -486,6 +511,11 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
 
   const attempt = attempts.find(({ id }) => id === completed.id);
   assert.equal(attempt?.riskScore, 30);
+  assert.deepEqual(attempt.selectionSteps.map(step => step.targetDifficulty), ['medium', 'hard', 'medium', 'easy']);
+  assert.deepEqual(attempt.selectionSteps.map(step => step.selectedDifficulty), ['medium', 'hard', 'easy', 'easy']);
+  assert.deepEqual(attempt.selectionSteps.map(step => step.correct), [true, false, false, true]);
+  assert.equal(attempt.riskFactors.find(factor => factor.type === 'connection_restored').weight, 0);
+  assert.equal(attempt.riskFactors.reduce((sum, factor) => sum + factor.count * factor.weight, 0), 30);
   assert.equal(attempt.reviewStatus, 'pending');
   assert.deepEqual(attempt.events.map(({ type }) => type).sort(), [
     'connection_restored', 'fullscreen_exit', 'parallel_login', 'tab_hidden',
@@ -902,6 +932,9 @@ await step('CSV dışa aktarımı sınav sahibine açık, formül metni güvenli
   const path = `/api/exams/${exam.id}/report.csv`;
   const report = await instructor('GET', `/api/exams/${exam.id}/report`);
   assert.equal(report.questions[0].discrimination, null);
+  assert.equal(report.assignedCount, 0);
+  assert.equal(report.participationRate, null);
+  assert.equal(report.absentCount, null);
   const csv = await instructor('GET', path);
   assert.match(csv, /"Ayırt edicilik"/);
   assert.ok(csv.includes(`"'=1+1"`));

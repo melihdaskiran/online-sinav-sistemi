@@ -26,7 +26,23 @@ Sınav verilerini kurumun belirleyebileceği süre boyunca saklamak için bir te
 
 ## Algoritmaların değerlendirilmesi
 
-**Adaptif seçim.** Aynı 20 sentetik katılımcı için sabit ve adaptif seçim, 2027 rastgelelik tohumu ile karşılaştırıldı. Ortalama mutlak zorluk–yeterlilik uzaklığı sabit seçimde **1,3333**, adaptif seçimde **0,9444** oldu. İki yöntemde de konu kotaları korundu. Sonuç, seçicinin bu simülasyonda hedef zorluğa daha yakın sorular verdiğini gösterir. Farklı sorular gören öğrencilerin ham puanlarının eşdeğerliği ve ölçme geçerliği, gerçek öğrencilerle ayrı bir pilot gerektirir. [Simülasyon betiği](../scripts/compare-selectors.mjs)
+**Adaptif seçim.** 2027 tohumu ile aynı 20 sentetik katılımcı için üç sınav çalıştırıldı. Her katılımcı üç konudan üçer soru cevapladı. API’den alınan soru sırası ve puanlar eğitmen raporuyla karşılaştırıldı. Ayrı üç cevap örüntüsüyle toplam 63 oturum ve 567 onaylı cevap doğrulandı. [Simülasyon](../scripts/compare-selectors.mjs)
+
+| Seçim | Havuz | Kolay / orta / zor | Hedef yerine alternatif | Ortalama mutlak zorluk–yeterlilik uzaklığı |
+| --- | ---: | ---: | ---: | ---: |
+| Sabit | 9 | 60 / 60 / 60 | Uygulanmaz | 1,3333 |
+| Adaptif | 9 | 60 / 60 / 60 | 65 / 180 | 1,3333 |
+| Adaptif | 27 | 57 / 68 / 55 | 0 / 180 | 0,9444 |
+
+Dokuz sorunun tamamı zorunlu olduğunda adaptif seçim sırayı değiştirebildi. Öğrencilerin karşılaştığı zorlukların toplam dağılımı aynı kaldı. Geniş havuzda seçici her adımda hedef düzeyde yeni bir soru bulabildi. Bu deneydeki iyileşme havuzun genişliğine de bağlıdır. Gerçek öğrencilerde başarı artışı veya farklı soru dizilerinin eşdeğerliği bu sonuçtan çıkarılamaz.
+
+**Adım deneyi.** Dar havuzdaki üç ayrı oturumda konu dizisi A–B–C sırasını üç kez izledi, hiçbir soru tekrarlanmadı. D doğru, Y yanlış yanıtı gösterir. K kolay, O orta ve Z zor düzeydir.
+
+| Cevap dizisi | Hedef düzeyler | Seçilen düzeyler | Alternatif seçim adımları |
+| --- | --- | --- | --- |
+| DDDDDDDDD | OZZZZZZOO | OZZZOOKKK | 5–9 |
+| YYYYYYYYY | OKKKKKKOO | OKKKOOZZZ | 5–9 |
+| DYYDDYYDD | OZOKOZOOO | OZOKOZZKK | 7–9 |
 
 **Risk analizi.** Olay puanları toplanır ve toplam 100 ile sınırlandırılır. Sekmenin gizlenmesi 5, tam ekrandan çıkış 10 ve aynı sınavda iki geçerli giriş oturumundan etkinlik 15 puan ekler. Altı normal kullanım ve dört inceleme beklenen sentetik senaryoda üç deney eşiği karşılaştırıldı.
 
@@ -47,6 +63,23 @@ Yüksek eşik, bu örneklerde normal kullanım uyarılarını azaltırken incele
 Cevap taslağı ve veri saklama güncellemesinde 20 birim testi, 21 PostgreSQL entegrasyon senaryosu ve üç Chromium akışı başarıyla tamamlandı. Tarayıcı testi, sayfa yenilemesinden sonra taslağın geri geldiğini ve eski bir sekmedeki seçimin güncel taslağı değiştiremediğini doğruladı. Yalıtılmış veritabanındaki saklama deneyinde önizleme hiçbir kayıt değiştirmedi. İki API örneği temizlik çalıştırdığında üç uygun sınav bir kez silindi ve koruma kapsamındaki kayıtların sağlama değerleri aynı kaldı.
 
 Yük testlerinde k6 1.4.2 ve PostgreSQL 17 kullanıldı. Test ortamında 2 vCPU, 8 GiB bellek sınırı ve tek API örneği vardı. Üç soruluk sınavlar ve 250 ms düşünme aralığı kullanıldı. p95, istek sürelerinin 95. yüzdelik dilimini gösterir. Başarı hedefi p95’in 500 ms altında olması, HTTP hata oranının yüzde 1’in altında kalması ve tüm sınavların tamamlanmasıdır.
+
+### Aynı sınavda otomatik taslak kaydıyla ölçüm
+
+Güncel akışta 45 xUnit testi, iki API örneğiyle 22 PostgreSQL entegrasyon senaryosu ve beş Chromium senaryosu yerelde geçti. Tarayıcı testleri, bağlantı kesintisi sırasında seçilen son şıkkın geri geldiğini, eski sekmedeki onayın reddedildiğini ve son cevap yanıtı kaybolduğunda isteğin tek kayıtla sonuçlandığını doğruladı. Üç rolü kapsayan test, yönetici ekranından hesap açılmasından başlayıp sonuç yayımı öncesi ve sonrasında öğrenciye gösterilen bilgileri kontrol etti.
+
+20 Aralık 2026’da tek yerel ağ kaynağından Next.js üzerinden ASP.NET Core 10 Release ve PostgreSQL 17’ye bağlanıldı. Web, API ve k6 aynı 2 vCPU ve 8 GiB kotalı ortamda çalıştı. Her satır ayrı bir üç soruluk sabit sınav ve farklı test hesaplarıyla bir kez ölçüldü. Önceden girişler ölçümden önce zamana yayıldı. Öğrenciler sınava eşzamanlı başladı. Her öğrencinin başlatma, üç taslak ve üç cevap onayı olmak üzere yedi isteği vardı. Son onayda teslim doğrulandı. Giriş dâhil deneyde ilk istek öğrencinin girişiydi. Düşünme süresi 250 ms ve istek zaman aşımı 15 saniyeydi.
+
+| Öğrenci | Giriş | Teslim | HTTP hata / istek | Hata oranı | Tüm istekler p95 | Taslak p95 | Onay p95 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | Önceden | 50 / 50 | 0 / 350 | %0 | 6.008 ms | 3.099 ms | 3.383 ms |
+| 100 | Önceden | 100 / 100 | 0 / 700 | %0 | 3.103 ms | 2.734 ms | 2.522 ms |
+| 200 | Önceden | 200 / 200 | 0 / 1.400 | %0 | 7.453 ms | 7.070 ms | 7.662 ms |
+| 200 | Eşzamanlı | 82 / 200 | 118 / 774 | %15,25 | 14.384 ms | 380 ms | 399 ms |
+
+Önceden giriş yapılan üç çalıştırmada toplam 2.450 HTTP isteğinde hata görülmedi. İlk 50 kişilik çalıştırmada API için ayrı ısınma yapılmadı. Testler sırayla yürütüldü. Gecikme, kullanıcı sayısı dışında süreçlerin ısınma durumuna ve ortak işlemci yüküne de bağlıdır. 500 ms hedefi bu koşullarda sağlanmadı.
+
+Eşzamanlı girişte aynı kaynağın dakikada 120 istek sınırı 80 girişe HTTP 429 döndürdü. 38 giriş 15 saniyelik istemci zaman aşımına uğradı. Giriş yapabilen 82 öğrenci sınavı tamamladı. Bu satırdaki taslak ve onay ölçümleri yalnızca o öğrencileri kapsar. Ortak ağ çıkışı olan sınıflarda girişlerin sınav öncesine yayılması önerilir. Geçmiş deneyler ayrı teslim isteği, farklı havuzlar ve farklı ağ yolları kullandığından aşağıdaki sonuçlarla doğrudan hız karşılaştırması yapılamaz.
 
 ### Önceden giriş yapılmış ölçüm
 

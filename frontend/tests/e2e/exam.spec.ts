@@ -301,11 +301,11 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
     .getByRole("checkbox", { name: new RegExp(runId) }).uncheck();
   await selectMatches.click();
   await page.getByRole("button", { name: "Eşleşen seçimleri kaldır", exact: true }).click();
-  await expect(page.getByText("0 / 100 öğrenci seçildi", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 / 200 öğrenci seçildi", { exact: true })).toBeVisible();
   await selectMatches.click();
   await page.getByRole("checkbox", { name: new RegExp(groupName) }).check();
   await page.getByLabel("Öğrenci e-posta adresleri").fill(student.email.toUpperCase());
-  await expect(page.getByText("1 / 100 öğrenci seçildi", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 / 200 öğrenci seçildi", { exact: true })).toBeVisible();
   const created = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/exams" && response.request().method() === "POST");
   await page.getByRole("button", { name: "Sınav oluştur", exact: true }).click();
   const examResponse = await created;
@@ -313,12 +313,12 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   const existingExam: { id: string; topicQuotas: unknown; studentEmails: string[] } = await examResponse.json();
   expect(existingExam.topicQuotas).toMatchObject([{ topicId, count: 1 }]);
   expect(existingExam.studentEmails).toEqual([student.email]);
-  await expect(page.getByText("0 / 100 öğrenci seçildi", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 / 200 öğrenci seçildi", { exact: true })).toBeVisible();
   const editAccess = page.getByRole("button", { name: `${existingExamData.title}: Katılımı düzenle`, exact: true });
   await editAccess.click();
   const accessEditor = page.getByRole("dialog", { name: "Katılımı düzenle" });
   await expect(accessEditor.getByRole("heading", { name: "Katılımı düzenle" })).toBeFocused();
-  await expect(accessEditor.getByText("1 / 100 öğrenci seçildi", { exact: true })).toBeVisible();
+  await expect(accessEditor.getByText("1 / 200 öğrenci seçildi", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(accessEditor).toHaveCount(0);
   await expect(editAccess).toBeFocused();
@@ -414,6 +414,7 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   const csvText = await readFile(await csv.path(), "utf8");
   expect(csvText).toContain(originalPrompt);
   expect(csvText).toContain("Puan dağılımı");
+  expect(csvText).toContain('"Katılım oranı","1"');
 
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "PDF indir", exact: true }).click();
@@ -444,6 +445,7 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   await expect(attemptList.getByText("Risk 5 / 100", { exact: true })).toBeVisible();
   const summary = attemptList.locator("summary");
   await summary.press("Enter");
+  await expect(attemptList.getByText("1 × 5 = 5 puan", { exact: true })).toBeVisible();
   await expect(attemptList.getByText("Sekme görünürlüğü kayboldu", { exact: false })).toBeVisible();
   const review = page.getByRole("combobox", { name: "İnceleme durumu", exact: true });
   await review.selectOption("pending");
@@ -458,4 +460,158 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   await review.selectOption("pending");
   await expect(attemptList.getByRole("button", { name: /İncelemeyi tamamla/ })).toBeVisible();
   expect(await attemptList.evaluate(list => list.scrollWidth === list.clientWidth)).toBe(true);
+});
+
+test("Çevrimdışı son seçim kaydedilir, eski sekme güncel taslağı kesinleştiremez", async ({ page, playwright, request, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(request);
+  const title = `Çevrimdışı seçim ${runId}`;
+  const exam = await createStudentExam(playwright.request, baseURL, instructor, student, title, [`${runId} numaralı soru?`]);
+  await loginPage(page, student);
+  const launched = page.waitForResponse(`**/api/exams/${exam.id}/sessions`);
+  await page.getByRole("button", { name: `${title}: Sınava gir`, exact: true }).click();
+  const { id, currentQuestion }: Session = await (await launched).json();
+  const sessionUrl = `/api/sessions/${id}`;
+  const first = page.getByRole("radio", { name: options[0], exact: true });
+  const second = page.getByRole("radio", { name: options[1], exact: true });
+  const finish = page.getByRole("button", { name: "Kaydet ve teslim et", exact: true });
+  const saved = page.getByRole("status").filter({ hasText: "Taslak kaydedildi." });
+  await expect(first).toBeVisible();
+  await page.context().setOffline(true);
+  await expect(page.getByRole("status").filter({ hasText: "Bağlantı kesildi." })).toBeVisible();
+  await first.check();
+  await second.check();
+  await expect(page.getByRole("status").filter({ hasText: "Seçimin bu sekmede bekliyor." })).toBeVisible();
+  await expect(finish).toBeDisabled();
+
+  // Drop only the acknowledgement after the real API has saved the draft.
+  await page.route(`**${sessionUrl}/answer-draft`, async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    await response.dispose();
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  const restored = page.waitForResponse(response => new URL(response.url()).pathname === `${sessionUrl}/events`
+    && response.request().postDataJSON().type === "connection_restored");
+  const retried = page.waitForResponse(`**${sessionUrl}/answer-draft`);
+  await page.context().setOffline(false);
+  expect((await restored).status()).toBe(204);
+  expect((await retried).request().postDataJSON()).toMatchObject({ expectedVersion: 0, optionIndex: 1 });
+  await expect(saved).toBeVisible();
+  expect(await json<Session>(await page.request.get(sessionUrl))).toMatchObject({
+    answeredCount: 0, answerDraft: { questionId: currentQuestion?.id, optionIndex: 1, version: 1 },
+  });
+
+  const staleTab = await page.context().newPage();
+  await staleTab.goto("/");
+  await staleTab.getByRole("button", { name: `${title}: Sınava devam et`, exact: true }).click();
+  await expect(staleTab.getByRole("radio", { name: options[1], exact: true })).toBeChecked();
+  await first.check();
+  await expect(saved).toBeVisible();
+  const conflict = staleTab.waitForResponse(`**${sessionUrl}/answers`);
+  await staleTab.getByRole("button", { name: "Kaydet ve teslim et", exact: true }).click();
+  const rejected = await conflict;
+  expect(rejected.request().postDataJSON()).toMatchObject({ expectedVersion: 1, optionIndex: 1 });
+  expect(rejected.status()).toBe(409);
+  await expect(staleTab.getByRole("status").filter({ hasText: "Güncel seçim gösteriliyor." })).toBeVisible();
+  await expect(staleTab.getByRole("radio", { name: options[0], exact: true })).toBeChecked();
+  expect(await json<Session>(await page.request.get(sessionUrl))).toMatchObject({
+    status: "active", answeredCount: 0, answerDraft: { optionIndex: 0, version: 2 },
+  });
+  await staleTab.close();
+
+  // Lose both the final response and the fallback status check. A manual retry must reuse the request ID.
+  await page.route(`**${sessionUrl}/answers`, async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    await response.dispose();
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  await page.route(`**${sessionUrl}`, route => route.abort("connectionreset"), { times: 1 });
+  const sent = page.waitForRequest(`**${sessionUrl}/answers`);
+  await finish.click();
+  const answer = (await sent).postDataJSON();
+  expect(answer).toMatchObject({ expectedVersion: 2, optionIndex: 0, requestId: expect.any(String) });
+  await expect(page.getByRole("alert").filter({ hasText: "Sunucuya ulaşılamadı." })).toBeVisible();
+  const replay = page.waitForResponse(`**${sessionUrl}/answers`);
+  await finish.click();
+  expect((await replay).request().postDataJSON()).toEqual(answer);
+  await expect(page.getByRole("heading", { name: "Sınav tamamlandı", exact: true })).toBeVisible();
+  expect(await json<Session>(await page.request.get(sessionUrl))).toMatchObject({ status: "submitted", answeredCount: 1 });
+});
+
+test("Üç rol ile adaptif sınav, seçim açıklaması ve kapandıktan sonra sonuç yayımı", async ({ page, browser, baseURL }) => {
+  test.setTimeout(125_000);
+  const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
+  const password = process.env.TEST_ADMIN_PASSWORD ?? process.env.SMOKE_ADMIN_PASSWORD;
+  if (!email || !password) throw new Error("Yalıtılmış yönetici bilgileri gerekiyor.");
+  await loginPage(page, { email, password });
+  const key = randomUUID().slice(0, 8);
+  async function register(role: "student" | "instructor") {
+    const user = { email: `${role}-defense-${key}@exam-test.invalid`, password: randomUUID() };
+    await page.getByLabel("Ad soyad", { exact: true }).fill(`Tarayıcı ${role} ${key}`);
+    await page.getByLabel("E-posta", { exact: true }).fill(user.email);
+    await page.getByRole("combobox", { name: "Rol", exact: true }).selectOption(role);
+    await page.getByLabel("İlk parola", { exact: true }).fill(user.password);
+    await page.getByRole("button", { name: "Kullanıcıyı oluştur", exact: true }).click();
+    await expect(page.getByText(user.email, { exact: true })).toBeVisible();
+    return user;
+  }
+
+  const instructor = await register("instructor");
+  const student = await register("student");
+  await page.getByRole("button", { name: "Çıkış yap", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Oturum aç" })).toBeVisible();
+  await loginPage(page, instructor);
+  const title = `Adaptif uygulama ${key}`;
+  for (const difficulty of ["medium", "easy"]) {
+    await json(await page.request.post("/api/questions", {
+      headers: examHeaders, data: { topic: title, difficulty, prompt: `Soru ${difficulty} ${key}?`, options, correctIndex: 0 },
+    }));
+  }
+  const studentPage = await browser.newPage({ baseURL });
+  try {
+    const closeTime = Date.now() + 35_000;
+    const exam = await json<{ id: string }>(await page.request.post("/api/exams", {
+      headers: examHeaders, data: {
+        ...examData(title, student.email, { topic: title, count: 2 }),
+        mode: "adaptive", closesAt: new Date(closeTime).toISOString(),
+      },
+    }));
+    const menu = page.getByRole("navigation", { name: "Panel menüsü" });
+    await menu.getByRole("button", { name: "Oturum inceleme", exact: true }).click();
+    await expect(page.getByText("Canlı güncellemeler açık", { exact: true })).toBeVisible();
+    await loginPage(studentPage, student);
+    await studentPage.getByRole("button", { name: `${title}: Sınava gir`, exact: true }).click();
+    for (const [index, level] of ["medium", "easy"].entries()) {
+      await expect(studentPage.locator("legend")).toHaveText(`Soru ${level} ${key}?`);
+      await studentPage.getByRole("radio", { name: options[index], exact: true }).check();
+      await studentPage.getByRole("button", {
+        name: index === 0 ? "Kaydet ve ilerle" : "Kaydet ve teslim et", exact: true,
+      }).click();
+    }
+    await studentPage.getByRole("button", { name: "Sınavlarıma dön" }).click();
+    await studentPage.getByRole("button", { name: "Sonuçlarım", exact: true }).click();
+    await expect(studentPage.getByText("Yayın bekleniyor", { exact: true })).toBeVisible();
+    await expect(studentPage.getByText("50", { exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.locator("summary").filter({ hasText: "Adaptif soru seçimi · 2 soru" }).click();
+    const steps = page.getByRole("list", { name: "Sınav oturumları" });
+    await expect(steps.getByText("Hedef Zor", { exact: true })).toBeVisible();
+    await expect(steps.getByText("Seçilen Kolay", { exact: true })).toBeVisible();
+    await expect(steps.getByText(/en yakın düzey seçildi/)).toBeVisible();
+    expect(await steps.evaluate(list => list.scrollWidth === list.clientWidth)).toBe(true);
+    await menu.getByRole("button", { name: "Raporlar", exact: true }).click();
+    await expect(page.locator(".stat-card").filter({ hasText: "Katılım oranı" })).toContainText("%100");
+    await expect(page.getByRole("combobox", { name: "Sınav", exact: true })).toHaveValue(exam.id);
+    await expect.poll(() => Date.now(), { timeout: 40_000, intervals: [500] }).toBeGreaterThan(closeTime);
+    await page.getByRole("button", { name: "Sonuçları yayımla", exact: true }).click();
+    await expect(page.getByText(/Yayın tarihi/)).toBeVisible();
+    await studentPage.getByRole("button", { name: "Sonuçları güncelle" }).click();
+    const result = studentPage.getByRole("row").filter({ hasText: title });
+    await expect(result).toContainText("50 / 100");
+    await expect(result).toContainText("1 / 2");
+    await expect(result).toContainText("Yayımlandı");
+  } finally {
+    await studentPage.close();
+  }
 });

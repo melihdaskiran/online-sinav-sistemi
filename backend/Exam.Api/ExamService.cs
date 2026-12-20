@@ -305,6 +305,15 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
                 throw Invalid("Geçerli bir cevap seçeneği gerekir.");
             }
 
+            // Check after idempotent replay, under the same lock as the draft write.
+            // A client without a draft can still post an answer directly.
+            var draft = DraftForQuestion(session, question);
+            if ((request.ExpectedVersion ?? 0) != (draft?.Version ?? 0)
+                || draft is not null && draft.OptionIndex != optionIndex)
+            {
+                throw Conflict("Cevap taslağı değişti. Güncel seçimi kontrol edip yeniden onaylayın.");
+            }
+
             session.Answers.Add(new StudentAnswer(questionId, optionIndex, requestId,
                 optionIndex == question.CorrectIndex, Math.Max(0, (now - session.QuestionOpenedAt).TotalSeconds)));
             var completed = session.Answers.Count == exam.QuestionCount;
@@ -427,7 +436,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         return new ResultView(Math.Round(100d * correctCount / exam.QuestionCount, 2), correctCount, exam.QuestionCount);
     }
 
-    private static void SelectNextQuestion(ExamDefinition exam, ExamSession session, DateTimeOffset now)
+    internal static void SelectNextQuestion(ExamDefinition exam, ExamSession session, DateTimeOffset now)
     {
         if (session.SelectedQuestionIds.Count >= exam.QuestionCount)
         {
@@ -441,12 +450,9 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         var candidates = exam.QuestionPool.Where(question =>
             (topic.TopicId is { } topicId ? question.TopicId == topicId : SameTopic(question.Topic, topic.Topic)) &&
             !session.SelectedQuestionIds.Contains(question.Id));
-        var preferredLevel = 1;
-        if (exam.Mode == "adaptive" && session.Answers.LastOrDefault() is { } lastAnswer)
-        {
-            var previousLevel = Level(exam.QuestionPool.Single(question => question.Id == lastAnswer.QuestionId));
-            preferredLevel = Math.Clamp(previousLevel + (lastAnswer.Correct ? 1 : -1), 0, 2);
-        }
+        var previous = exam.Mode == "adaptive" ? session.Answers.LastOrDefault() : null;
+        var preferredLevel = TargetLevel(previous is null ? null :
+            exam.QuestionPool.Single(question => question.Id == previous.QuestionId), previous?.Correct ?? false);
         var next = exam.Mode == "adaptive"
             ? candidates.OrderBy(question => Math.Abs(Level(question) - preferredLevel))
                 .ThenBy(Level).ThenBy(question => question.Id, StringComparer.Ordinal).First()
@@ -455,6 +461,9 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         session.SelectedQuestionIds.Add(next.Id);
         session.QuestionOpenedAt = now;
     }
+
+    internal static int TargetLevel(Question? previous, bool correct) =>
+        previous is null ? 1 : Math.Clamp(Level(previous) + (correct ? 1 : -1), 0, 2);
 
     private static int Level(Question question) => question.Difficulty switch
     {

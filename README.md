@@ -59,7 +59,7 @@ Uygulama süreçleri aynı Linux sunucusunda çalışıyorsa [Caddy yapılandır
 2. API sürecinde `ExamSecurity__PublicOrigin` değerini kullanıcıların açacağı HTTPS adresine, `ExamSecurity__AllowInsecureHttp` değerini `false` ve `ExamSecurity__TrustedClientProxy` değerini `127.0.0.1` olarak ayarlayın.
 3. Caddy sürecinde aynı HTTPS adresini `EXAM_PUBLIC_ORIGIN` olarak tanımlayın. `EXAM_EDGE_BIND` değerini istemcileri kabul eden ağ arayüzüne ayarlayın. Varsayılan değer `127.0.0.1`’dir. Gerekirse `EXAM_API_PORT` ve `EXAM_UI_PORT` değerlerini değiştirin. Yapılandırmayı `caddy validate --config deploy/Caddyfile --adapter caddyfile` ile kontrol edin, ardından `caddy run --config deploy/Caddyfile --adapter caddyfile` ile başlatın.
 
-Özel istemci adresi başlığı yalnızca yapılandırılan loopback eşinden kabul edilir. `ExamSecurity__TrustedClientProxy` ayarsızken API, bağlantının kendi adresini kullanır. Normal Next.js yönlendirmesinde bu ayarı boş bırakın. Caddy’nin önünde başka bir ağ vekili varsa, giriş sınırı Caddy’nin gördüğü bağlantı adresine uygulanır. Aynı ağ çıkışını paylaşan istemciler de aynı kaynak sınırını paylaşır. Hesap ve kaynak başına mevcut giriş sınırları korunur.
+Özel istemci adresi başlığı yalnızca yapılandırılan loopback eşinden kabul edilir. `ExamSecurity__TrustedClientProxy` ayarsızken API, bağlantının kendi adresini kullanır. Normal Next.js yönlendirmesinde bu ayarı boş bırakın. Caddy’nin önünde başka bir ağ vekili varsa, giriş sınırı Caddy’nin gördüğü bağlantı adresine uygulanır. Aynı ağ çıkışını paylaşan istemciler de aynı kaynak sınırını paylaşır. Hesap ve kaynak başına mevcut giriş sınırları korunur. HTTP 429 yanıtında sunucunun ilettiği bekleme süresi giriş ekranında geri sayar. Parola temizlenir ve otomatik gönderilmez. Ortak ağ çıkışı kullanan büyük sınıflarda öğrenciler önceden oturum açabilir. Katılım penceresi açılmadan sınav başlatılamaz.
 
 ### PostgreSQL
 
@@ -159,7 +159,7 @@ Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konul
 
 ### Atama, takvim ve sonuç yayını
 
-1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ve kullandığı öğrenci gruplarını seçer. API bu üyeleri birleştirir ve sınav başına 1–100 etkin öğrenci atar. Grup üyeliğinin sonraki değişiklikleri kaydedilmiş sınav atamasını etkilemez.
+1. Eğitmen kendi sınavını taslak olarak oluşturur. Açılış ve kapanış zamanlarını Türkiye saatiyle yazar, mevcut öğrenci hesaplarının e-posta adreslerini ve kullandığı öğrenci gruplarını seçer. API bu üyeleri birleştirir ve sınav başına 1–200 etkin öğrenci atar. Bir grup en fazla 100 öğrenciden oluşur. Grup üyeliğinin sonraki değişiklikleri kaydedilmiş sınav atamasını etkilemez.
 2. Sınav yayımlandığında sadece atanmış öğrencilerin listesinde görünür. Açılış anı katılıma dâhildir. Kapanış anından itibaren yeni oturum açılamaz. Atama ve takvim, oturum açılmamış taslaklarda düzenlenebilir.
 3. Oturumun sonu, öğrencinin başladığı andan itibaren verilen süre ile sınavın genel kapanışından erken olanıdır. Sayfa yenileme veya yeniden giriş bu süreyi uzatmaz.
 4. Eğitmen raporu teslimler geldikçe inceleyebilir. Öğrenci teslim durumunu görür. Puan ve doğru sayısı genel kapanıştan sonra eğitmen sonuçları yayımladığında görünür.
@@ -172,7 +172,9 @@ API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bit
 
 Öğrenci şık seçtiğinde seçim, o sorunun cevap taslağı olarak PostgreSQL’e otomatik kaydedilir. Kaydedilen taslak sayfa yenilendiğinde veya öğrenci yeniden giriş yaptığında geri gelir. Öğrenci **Kaydet ve ilerle** veya son soruda **Kaydet ve teslim et** düğmesine basana kadar şıkkını değiştirebilir. Kesinleşen cevap puanlamaya katılır ve adaptif sınavda sonraki sorunun seçimini belirler. Son cevabın kaydı ve oturumun kapanması aynı veritabanı işleminde tamamlanır. Erken teslim veya süre dolumu onaylanmamış taslağı temizler ve ilgili soru boş sayılır.
 
-Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta `answerDraft` alanı içinde soru kimliğini, seçeneği ve sürümü döndürür. Aynı şıkkın tekrar gönderilmesi yeni bir sürüm oluşturmaz. Eski sürümle farklı şıkkı yazma isteğine HTTP 409 döner. İstemci, geçerli oturumu yeniden okuyarak güncel seçimi görebilir.
+Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta `answerDraft` alanı içinde soru kimliğini, seçeneği ve sürümü döndürür. Aynı şıkkın tekrar gönderilmesi yeni bir sürüm oluşturmaz. Eski sürümle farklı şıkkı yazma isteğine HTTP 409 döner. Onay için `POST /sessions/{id}/answers` çağrısında taslağın son sürümü `expectedVersion` olarak ve aynı şık gönderilir. Sürüm veya şık değişmişse sunucu HTTP 409 döndürür. Arayüz güncel seçimi gösterir ve yeniden onay ister. Henüz taslak yoksa doğrudan cevap gönderen istemciler sürümü boş bırakabilir. Kabul edilmiş bir isteğin aynı kimlik ve içerikle tekrarı, taslak silinmiş olsa da mevcut oturumu döndürür.
+
+Bağlantı kesilirse son seçim açık sekmenin belleğinde bekler. Bağlantı geri geldiğinde tarayıcı taslağı kaydetmeyi dener. Geçici ağ hatalarında 1, 2 ve 4 saniye sonra yeniden deneme yapılır. Sekme kayıttan önce kapatılırsa seçim kaybolabilir. Süre işlemeye devam eder. Tarayıcıda bekleyen istek için soru kimliği, sürüm ve istek kimliği tutulur. Şık sunucudaki taslaktan okunur.
 
 ### Sabit ve adaptif soru seçimi
 
@@ -180,6 +182,8 @@ Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta
 - Adaptif sınavın ilk hedefi orta güçlüktür. Doğru cevap, gösterilen son sorunun zorluğunu bir basamak artırır. Yanlış cevap bir basamak azaltır. Hedef kolay ve zor sınırları içinde kalır.
 - Konu kotaları dönüşümlü kullanılır ve yalnızca daha önce gösterilmemiş sorular seçilir. Hedef zorlukta soru kalmadığında en yakın zorluk, eşit uzaklıkta daha kolay soru seçilir.
 - Soru havuzu seçilen konu kotalarını karşılamalıdır. Öğrencilere farklı zorlukta sorular gelebileceği için adaptif ham puanlar eşdeğer yeterlilik ölçümü olarak yorumlanmamalıdır.
+
+**Oturum inceleme** ekranında tamamlanan bir adaptif sınavı açın. **Adaptif soru seçimi** her adımda konuyu, hedeflenen ve seçilen düzeyi, cevap durumunu gösterir. Hedef düzey tükenirse alternatif seçimin nedeni de görünür. Bu hesap sınav oluşturulurken kopyalanan havuzu ve öğrencinin gördüğü gerçek sırayı kullanır.
 
 ### Risk puanı
 
@@ -192,7 +196,7 @@ Yeni bir taslak için `expectedVersion: 0` gönderilir. API başarılı kayıtta
 | Bağlantının yeniden kurulması | 0 |
 | Aynı sınavda iki etkin giriş oturumu | 15 |
 
-Olaylar sunucunun zaman damgasıyla saklanır. Aynı olay kimliği ikinci kez sayılmaz. Tarayıcı çevrimdışıyken olay iletimi kesilebilir. Pencere yönetimi ve erişilebilirlik koşulları da sinyalleri etkileyebilir. Eğitmen olayları bağlamıyla değerlendirir. Notlandırma ve risk incelemesi birbirinden bağımsızdır.
+Eğitmen **Risk hesabı** bölümünde her olayın tekrar sayısını, ağırlığını ve puana katkısını görebilir. Puan 100 ile sınırlandırıldığında sınır öncesi toplam da gösterilir. Olaylar sunucunun zaman damgasıyla saklanır. Aynı olay kimliği ikinci kez sayılmaz. Tarayıcı çevrimdışıyken olay iletimi kesilebilir. Pencere yönetimi ve erişilebilirlik koşulları da sinyalleri etkileyebilir. Eğitmen olayları bağlamıyla değerlendirir. Notlandırma ve risk incelemesi birbirinden bağımsızdır.
 
 Öğrenci ekranı aktif sınavda düzenli bir etkinlik isteği gönderir. Sunucu aynı sınav oturumunda 30 saniye içinde farklı ve hâlâ geçerli iki giriş oturumundan etkinlik görürse en fazla bir olay kaydeder. Aynı hesaba ait ikinci tarayıcı veya cihaz bu sinyali üretebilir. Sunucu cihaz kimliği ya da konum bilgisi toplamaz. Olay değerlendirme içindir ve sınav puanını değiştirmez.
 
@@ -217,7 +221,7 @@ Bildirimler değişikliğin işlendiği API sürecinden gelir. Bağlantı kopars
 
 ### Raporlama
 
-Sınav raporunda toplam oturum, tamamlanan oturum, ortalama, medyan, popülasyon standart sapması ve puan dağılımı bulunur. Puan ve soru istatistikleri, teslim edilen veya süresi dolan oturumları kullanır. Soru raporundaki doğru cevap oranı `doğru cevap / soruyu yanıtlayan kişi sayısı` ile hesaplanır. Soru açılışı ile kabul edilen cevap arasındaki süre, cevaplama süresinin sunucu tarafındaki yaklaşık ölçümüdür. Az sayıda cevapla oluşan oranlar ve süreler sınırlı yorumlanmalıdır. Sabit sınavda en az 20 tam oturum, birden fazla soru ve yeterli değişkenlik varsa soru puanı ile o soru çıkarılmış toplam puan arasındaki Pearson korelasyonu gösterilir. Örneklem sayısı raporda yer alır. Adaptif sınavda bu istatistik hesaplanmaz.
+Sınav raporunda atanan ve henüz katılmayan öğrenci sayıları, katılım oranı, toplam oturum, tamamlanan oturum, ortalama, medyan, popülasyon standart sapması ve puan dağılımı bulunur. Katılım oranı, başlatılan oturum sayısının atanan öğrenci sayısına oranıdır. Ataması olmayan taslak için oran boş bırakılır. CSV’de oran 0 ile 1 arasında verilir, ekranda ve PDF’de yüzde olarak gösterilir. Öğrenci adları, olaylar ve kişisel soru dizileri istatistik özetine ve indirilen dosyalara eklenmez. Puan ve soru istatistikleri, teslim edilen veya süresi dolan oturumları kullanır. Soru raporundaki doğru cevap oranı `doğru cevap / soruyu yanıtlayan kişi sayısı` ile hesaplanır. Soru açılışı ile kabul edilen cevap arasındaki süre, cevaplama süresinin sunucu tarafındaki yaklaşık ölçümüdür. Az sayıda cevapla oluşan oranlar ve süreler sınırlı yorumlanmalıdır. Sabit sınavda en az 20 tam oturum, birden fazla soru ve yeterli değişkenlik varsa soru puanı ile o soru çıkarılmış toplam puan arasındaki Pearson korelasyonu gösterilir. Örneklem sayısı raporda yer alır. Adaptif sınavda bu istatistik hesaplanmaz.
 
 Recharts puan dağılımını öğrenci sayısına göre gösterir. Grafiğin altındaki tablo aynı sayıları klavyeyle okunabilir biçimde sunar. Eğitmen kendi sınav raporunu **CSV indir** veya **PDF indir** ile doğrudan alabilir. PDF özet, puan dağılımı ve madde istatistiklerini Türkçe karakter desteğiyle birden fazla sayfaya yerleştirir. **Yazdır** seçeneği raporun sade yazdırma görünümünü açar.
 
@@ -325,7 +329,7 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:3077 npm --prefix frontend run test:e2e
 
 ### Soru seçimi simülasyonu
 
-Aynı katılımcı örüntülerini kullanan sabit ve adaptif sınavları izole yerel API üzerinde karşılaştırın. Betik her iki sınavın konu kotasını doğrular ve seçilen zorlukların dağılımını, zorluk–yeterlilik uzaklığını ve doğru cevap oranını JSON olarak verir.
+Aynı katılımcı örüntülerini kullanan sabit ve adaptif sınavları izole yerel API üzerinde karşılaştırın. Betik üç sınavın konu kotasını, tekrarsız seçimi ve eğitmen raporunu doğrular. Ayrı bir sınavda tümü doğru, tümü yanlış ve karışık cevaplar için adım adım zorluk geçişlerini denetler. Çıktıda zorluk dağılımı, hedef düzey bulunamadığında yapılan alternatif seçimler, zorluk–yeterlilik uzaklığı ve doğru cevap oranı bulunur.
 
 ~~~bash
 export SIM_ADMIN_EMAIL="$SMOKE_ADMIN_EMAIL"
@@ -333,11 +337,11 @@ export SIM_ADMIN_PASSWORD="$SMOKE_ADMIN_PASSWORD"
 SIM_BASE_URL=http://127.0.0.1:5077 SIM_COHORT=20 SIM_SEED=2027 node scripts/compare-selectors.mjs
 ~~~
 
-Betik gerçek seçici ve HTTP akışını çalıştırır, cevap davranışını sentetik bir yeterlilik modeliyle üretir. Sonuçlar ölçme geçerliliği ve gerçek öğrenci davranışı hakkında tek başına kanıt oluşturmaz. 2027 tohumu ve 20 katılımcıyla yapılan çalıştırmada ortalama mutlak zorluk uzaklığı sabit sınavda 1,3333 ve adaptif sınavda 0,9444 oldu. Her iki sınavda da konu kotaları korundu.
+Betik gerçek seçici ve HTTP akışını çalıştırır, cevap davranışını sentetik bir yeterlilik modeliyle üretir. Sonuçlar ölçme geçerliliği ve gerçek öğrenci davranışı hakkında tek başına kanıt oluşturmaz. 2027 tohumu ve 20 katılımcıyla yapılan çalıştırmada dokuz soruluk havuzun tamamı kullanıldığında hem sabit hem adaptif seçimde ortalama mutlak zorluk uzaklığı 1,3333 oldu. Adaptif havuz 27 soruya çıkarıldığında bu değer 0,9444 oldu. Üç sınavda da konu kotaları korundu.
 
 ### Eşzamanlı yük testi
 
-Yalıtılmış yerel API ve PostgreSQL test veritabanı kullanın. `provision-load.mjs` gerçek API üzerinden ayrı öğrenci hesapları oluşturur ve her sınava en fazla 100 öğrenci atar. `cold` seçeneği ölçüme giriş isteğini dâhil eder. `warm` seçeneği girişleri önceden tamamlayıp sınav başlatma, cevap kaydetme ve teslimi ölçer. Betik kimlik bilgileri dosyasını `0600` izniyle oluşturur. Yeni bir dosya yolu kullanın ve parolaları veya oturum çerezlerini içeren dosyayı Git dışında tutun.
+Yalıtılmış yerel API ve PostgreSQL test veritabanı kullanın. `provision-load.mjs` gerçek API üzerinden ayrı öğrenci hesapları oluşturur ve aynı sınava en fazla 200 öğrenci atar. `cold` seçeneği ölçüme giriş isteğini dâhil eder. `warm` seçeneği girişleri önceden tamamlayıp sınav başlatmayı, her sorunun taslak ve onay isteklerini, son cevapla otomatik teslimi ölçer. Betik kimlik bilgileri dosyasını `0600` izniyle oluşturur. Yeni bir dosya yolu kullanın ve parolaları veya oturum çerezlerini içeren dosyayı Git dışında tutun.
 
 ~~~bash
 export LOAD_ADMIN_EMAIL="$SMOKE_ADMIN_EMAIL" LOAD_ADMIN_PASSWORD="$SMOKE_ADMIN_PASSWORD"
@@ -349,7 +353,7 @@ k6 run scripts/load-exams.js
 
 Aynı adımları 100 ve 200 kullanıcıyla yeni sınav atamalarıyla tekrarlayın. Varsayılan hedefler p95 yanıt süresi 500 ms altında, HTTP hata oranı yüzde 1 altında ve tüm sınavların tamamlanmasıdır. Her çalıştırma için donanımı, veri setini ve girişin ölçüme dâhil olup olmadığını kaydedin. Tek kaynaktan bir API örneğine eşzamanlı giriş yapıldığında kaynak bazlı giriş sınırı `cold` sonucuna yansır.
 
-Güncel yük betiği, son cevap yanıtında oturumun teslim edildiğini doğrular. Aşağıdaki tarihli ölçümler, ilgili sürümlerde kullanılan ayrı teslim isteğini de içerir.
+[Tek sınavda taslak kaydıyla güncel ölçüm](docs/bitirme-projesi-degerlendirme.md#aynı-sınavda-otomatik-taslak-kaydıyla-ölçüm) Next.js üzerinden yapıldı. Önceden oturum açan 50, 100 ve 200 öğrencinin tümü aynı anda başladıkları sınavı teslim etti. Her çalıştırmada öğrenciler tek sınava atandı. Aynı ağ kaynağından 200 öğrenci girişe de birlikte başladığında 82 öğrenci sınavı tamamladı. 80 giriş HTTP 429 yanıtı aldı ve 38 giriş 15 saniye içinde tamamlanamadı. Hiçbir senaryoda 500 ms p95 hedefi karşılanmadı. Aşağıdaki geçmiş ölçümler, ilgili sürümlerde kullanılan ayrı teslim isteğini de içerir.
 
 Linux üzerinde tek ve iki kaynaklı `cold` senaryolarını karşılaştırmak için yalıtılmış yerel API’ye doğrudan bağlanın. Her senaryo için temiz sınav oturumları, yeni başlatılmış API örneği ve `LOAD_AUTH_MODE=cold` ile hazırlanmış test hesapları kullanın. `--local-ips`, k6 istemcilerinin TCP kaynak adreslerini belirler. Aşağıdaki iki komutu ayrı test durumu hazırlayarak çalıştırın.
 

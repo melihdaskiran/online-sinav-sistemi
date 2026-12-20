@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
   }
@@ -26,7 +26,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const fallback = response.status === 401 ? "Oturum açman gerekiyor." : "İşlem tamamlanamadı. Tekrar dene.";
-    throw new ApiError(response.status, data?.message ?? data?.detail ?? fallback);
+    const retry = Number(response.headers.get("Retry-After"));
+    throw new ApiError(response.status, data?.message ?? data?.detail ?? fallback,
+      response.status === 429 && Number.isSafeInteger(retry) && retry > 0 ? retry : undefined);
   }
 
   if (response.status === 204) return undefined as T;

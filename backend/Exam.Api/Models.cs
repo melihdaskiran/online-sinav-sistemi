@@ -153,7 +153,13 @@ internal record ExamReportSummaryView(
     double? StdDev,
     DistributionBucket[] Distribution,
     QuestionReport[] Questions,
-    DateTimeOffset? ResultsPublishedAt);
+    DateTimeOffset? ResultsPublishedAt,
+    int AssignedCount,
+    string Mode)
+{
+    public int? AbsentCount => AssignedCount == 0 ? null : AssignedCount - AttemptCount;
+    public double? ParticipationRate => AssignedCount == 0 ? null : Math.Round((double)AttemptCount / AssignedCount, 4);
+}
 
 internal sealed record ExamReportView(
     int AttemptCount,
@@ -164,8 +170,11 @@ internal sealed record ExamReportView(
     DistributionBucket[] Distribution,
     QuestionReport[] Questions,
     AttemptReport[] Attempts,
-    DateTimeOffset? ResultsPublishedAt)
-    : ExamReportSummaryView(AttemptCount, CompletedCount, Mean, Median, StdDev, Distribution, Questions, ResultsPublishedAt);
+    DateTimeOffset? ResultsPublishedAt,
+    int AssignedCount,
+    string Mode)
+    : ExamReportSummaryView(AttemptCount, CompletedCount, Mean, Median, StdDev, Distribution, Questions,
+        ResultsPublishedAt, AssignedCount, Mode);
 
 internal sealed record DistributionBucket(string Label, int Count);
 
@@ -185,7 +194,9 @@ internal sealed record AttemptReport(
     double? Score,
     int RiskScore,
     string ReviewStatus,
-    SecurityEvent[] Events);
+    SecurityEvent[] Events,
+    SelectionStep[] SelectionSteps,
+    RiskFactor[] RiskFactors);
 
 internal sealed record LoginRequest(string? Email, string? Password);
 internal sealed record CreateQuestionRequest(
@@ -196,7 +207,7 @@ internal sealed record CreateExamRequest(
 internal sealed record ExamAccessRequest(DateTimeOffset? OpensAt, DateTimeOffset? ClosesAt, string?[]? StudentEmails, string?[]? GroupIds);
 internal sealed record PublicationRequest(bool? Published);
 internal sealed record SaveAnswerDraftRequest(string? QuestionId, int? OptionIndex, int? ExpectedVersion);
-internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId);
+internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId, int? ExpectedVersion = null);
 internal sealed record RecordEventRequest(string? EventId, string? Type);
 internal sealed record ReviewRequest(string? Status);
 

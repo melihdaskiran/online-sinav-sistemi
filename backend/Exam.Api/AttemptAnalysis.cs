@@ -20,13 +20,13 @@ internal sealed class AttemptAnalysis(ExamDefinition exam)
         var riskScore = Math.Min(100, factors.Sum(factor => factor.Count * factor.Weight));
         return new AttemptReport(
             session.Id, studentName, session.Status,
-            session.CompletedAt.HasValue ? ExamService.CalculateResult(session, exam).Score : null,
+            session.CountsTowardGrade ? ExamService.CalculateResult(session, exam).Score : null,
             riskScore, session.ReviewStatus, session.Events.ToArray(), SelectionSteps(session), factors);
     }
 
     private SelectionStep[] SelectionSteps(ExamSession session)
     {
-        if (adaptivePool is null || !session.CompletedAt.HasValue)
+        if (adaptivePool is null || !session.CountsTowardGrade)
         {
             return [];
         }

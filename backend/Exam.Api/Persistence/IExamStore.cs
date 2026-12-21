@@ -22,16 +22,18 @@ internal sealed class ExamStoreScope
         InstructorSession
     }
 
-    private ExamStoreScope(Target kind, string actorId, string? resourceId = null)
+    private ExamStoreScope(Target kind, string actorId, string? resourceId = null, string? loginId = null)
     {
         Kind = kind;
         ActorId = actorId;
         ResourceId = resourceId;
+        LoginId = loginId;
     }
 
     internal Target Kind { get; }
     internal string ActorId { get; }
     internal string? ResourceId { get; }
+    internal string? LoginId { get; }
 
     public static ExamStoreScope ForStudentExam(string studentId, string examId) =>
         new(Target.StudentExam, studentId, examId);
@@ -54,8 +56,8 @@ internal sealed class ExamStoreScope
     public static ExamStoreScope ForInstructorReportSummary(string instructorId, string examId) =>
         new(Target.InstructorReportSummary, instructorId, examId);
 
-    public static ExamStoreScope ForInstructorSession(string instructorId, string sessionId) =>
-        new(Target.InstructorSession, instructorId, sessionId);
+    public static ExamStoreScope ForInstructorSession(string instructorId, string sessionId, string? loginId = null) =>
+        new(Target.InstructorSession, instructorId, sessionId, loginId);
 }
 
 internal static class SessionExpiry

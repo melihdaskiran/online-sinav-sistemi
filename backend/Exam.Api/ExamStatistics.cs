@@ -14,7 +14,7 @@ internal static class ExamStatistics
 
     public static ExamReportSummaryView CreateSummary(ExamDefinition exam, ExamSession[] sessions)
     {
-        var completed = sessions.Where(session => session.CompletedAt.HasValue).ToArray();
+        var completed = sessions.Where(session => session.CountsTowardGrade).ToArray();
         var scores = completed.Select(session => ExamService.CalculateResult(session, exam).Score).Order().ToArray();
         double? mean = scores.Length == 0 ? null : scores.Average();
         double? deviation = mean.HasValue

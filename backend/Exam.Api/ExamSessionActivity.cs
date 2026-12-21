@@ -36,6 +36,10 @@ internal sealed class ExamSessionActivity(IDbContextFactory<ExamDbContext> facto
         {
             throw new ApiError(401, "Giriş yapın.");
         }
+        if (session.Status == "cancelled")
+        {
+            throw new ApiError(410, "Bu sınav oturumu eğitmen tarafından iptal edildi.");
+        }
         if (session.Status != "active" || session.Deadline <= now)
         {
             return null;

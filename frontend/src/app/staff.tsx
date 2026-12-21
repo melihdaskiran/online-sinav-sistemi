@@ -655,7 +655,7 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
         {liveStatus}
         <Panel
           title="Oturum olayları"
-          description="Olayları ve puan hesabını oturumdan inceleyin. Risk puanı sınav notunu etkilemez. Tamamlanan adaptif sınavlarda soru seçim adımlarını da görebilirsiniz."
+          description="Öğrencileri oturum durumuna göre filtreleyin. Devam eden bir oturumu buradan iptal edebilirsiniz. Risk puanı sınav notunu etkilemez."
         >
           {report.data?.attempts
             ? <RiskAttempts attempts={report.data.attempts} reload={report.reload} />
@@ -679,7 +679,7 @@ function ReportView({ exam, risk }: { exam: Exam; risk: boolean }) {
             <p className="muted">Yayın tarihi <time dateTime={resultsPublishedAt}>{formatDate(resultsPublishedAt)}</time></p>
           ) : (
             <div className="publication-action">
-              <p className="muted">Sonuçları yayımlamak için katılım penceresinin kapanması ve başlatılan oturumların tamamlanması gerekir.</p>
+              <p className="muted">Sonuçları yayımlamak için katılım penceresi kapanmalı ve açılan tüm oturumlar sona ermeli. İptal edilen oturumlar puanlanmaz.</p>
               <button className="button button-primary" type="button" disabled={formState.pending} onClick={() => void publishResults()}>
                 <Send size={16} aria-hidden="true" />{formState.pending ? "Yayımlanıyor…" : "Sonuçları yayımla"}
               </button>

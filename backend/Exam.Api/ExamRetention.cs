@@ -82,7 +82,7 @@ internal sealed class ExamRetention(
             : DateTimeOffset.MinValue;
         var eligible = db.Exams.Where(exam => exam.Published && exam.ClosesAt <= cutoff && exam.ResultsPublishedAt <= cutoff
             && !db.Sessions.Any(session => session.ExamId == exam.Id
-                && (session.Status != "submitted" && session.Status != "expired" || session.CompletedAt == null
+                && (session.Status != "submitted" && session.Status != "expired" && session.Status != "cancelled" || session.CompletedAt == null
                     || session.CompletedAt > cutoff || session.Deadline > cutoff)));
 
         if (policy.Mode == ExamRetentionMode.DryRun)

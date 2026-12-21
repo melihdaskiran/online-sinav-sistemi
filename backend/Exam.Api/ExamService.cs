@@ -17,8 +17,13 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
             .Select(exam =>
             {
                 var attempt = attempts.GetValueOrDefault(exam.Id);
-                var availability = attempt is null ? Availability(exam, now)
-                    : attempt.Status == "active" ? "in_progress" : "completed";
+                var availability = attempt?.Status switch
+                {
+                    "active" => "in_progress",
+                    "cancelled" => "cancelled",
+                    null => Availability(exam, now),
+                    _ => "completed"
+                };
                 return ToExamView(exam, [], attempt is not null, availability);
             }).ToArray();
     }
@@ -174,9 +179,9 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
                 throw Conflict("Sonuçlar yalnızca katılım penceresi kapandıktan sonra yayımlanabilir.");
             }
             var sessions = state.Sessions.Where(session => session.ExamId == exam.Id).ToArray();
-            if (sessions.Length == 0 || sessions.Any(session => !session.CompletedAt.HasValue))
+            if (sessions.Length == 0 || sessions.Any(session => session.Status == "active"))
             {
-                throw Conflict("Sonuçları yayımlamak için tamamlanmış oturum gerekir ve açık oturum kalmamalıdır.");
+                throw Conflict("Sonuçları yayımlamak için en az bir oturum açılmış olmalı ve açık oturum kalmamalıdır.");
             }
             exam.ResultsPublishedAt = now;
         }
@@ -386,10 +391,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
 
         return store.WriteScopedAsync<string?>((state, _) =>
         {
-            RequireActiveUser(state, instructorId, ExamRoles.Instructor);
-            var session = state.Sessions.Find(session => session.Id == sessionId && state.Exams.Any(exam =>
-                exam.Id == session.ExamId && exam.InstructorId == instructorId))
-                ?? throw NotFound("Sınav oturumu bulunamadı.");
+            var session = FindInstructorSession(state, instructorId, sessionId);
             if (session.ReviewStatus == status)
             {
                 return null;
@@ -399,11 +401,37 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         }, ExamStoreScope.ForInstructorSession(instructorId, sessionId), cancellation);
     }
 
+    public async Task<string?> CancelSessionAsync(
+        string instructorId, string loginId, string sessionId, CancellationToken cancellation)
+    {
+        var (changedExamId, alreadyEnded) = await store.WriteScopedAsync<(string?, bool)>((state, now) =>
+        {
+            var session = FindInstructorSession(state, instructorId, sessionId);
+            if (session.Status == "cancelled") return (null, false);
+            if (session.Status != "active") return (null, true);
+            session.Status = "cancelled";
+            session.CompletedAt = now;
+            session.AnswerDraft = null;
+            return (session.ExamId, false);
+        }, ExamStoreScope.ForInstructorSession(instructorId, sessionId, loginId), cancellation);
+
+        if (alreadyEnded) throw Conflict("Yalnızca devam eden sınav oturumu iptal edilebilir.");
+        return changedExamId;
+    }
+
+    private static ExamSession FindInstructorSession(ExamState state, string instructorId, string sessionId)
+    {
+        RequireActiveUser(state, instructorId, ExamRoles.Instructor);
+        return state.Sessions.Find(session => session.Id == sessionId && state.Exams.Any(exam =>
+            exam.Id == session.ExamId && exam.InstructorId == instructorId))
+            ?? throw NotFound("Sınav oturumu bulunamadı.");
+    }
+
     public Task<StudentResultView[]> ListResultsAsync(
         string studentId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
     {
         RequireActiveUser(state, studentId, ExamRoles.Student);
-        return state.Sessions.Where(session => session.StudentId == studentId && session.CompletedAt.HasValue)
+        return state.Sessions.Where(session => session.StudentId == studentId && session.CountsTowardGrade)
             .OrderByDescending(session => session.CompletedAt)
             .Select(session =>
             {
@@ -574,7 +602,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         exam.OpensAt, exam.ClosesAt, exam.ResultsPublishedAt, studentEmails, hasAttempts, availability);
 
     private static ResultView? VisibleResult(ExamSession session, ExamDefinition exam) =>
-        session.CompletedAt.HasValue && exam.ResultsPublishedAt.HasValue ? CalculateResult(session, exam) : null;
+        session.CountsTowardGrade && exam.ResultsPublishedAt.HasValue ? CalculateResult(session, exam) : null;
 
     private static SessionView ToSessionView(ExamSession session, ExamDefinition exam)
     {

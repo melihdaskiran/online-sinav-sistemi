@@ -170,9 +170,13 @@ Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konul
 3. Oturumun sonu, öğrencinin başladığı andan itibaren verilen süre ile sınavın genel kapanışından erken olanıdır. Sayfa yenileme veya yeniden giriş bu süreyi uzatmaz.
 4. Eğitmen raporu teslimler geldikçe inceleyebilir. Öğrenci teslim durumunu görür. Puan ve doğru sayısı genel kapanıştan sonra eğitmen sonuçları yayımladığında görünür.
 
+**Oturum inceleme** ekranında eğitmen öğrencileri oturum durumuna göre filtreleyebilir. **Teslim edildi** filtresi teslim edenleri, **Süre doldu** filtresi süre sonunda kapananları gösterir. Sınav sahibi, devam eden bir öğrenci oturumunu onay vererek iptal edebilir. İptal edilen oturum yeniden açılamaz ve puan istatistiklerine katılmaz. Katılım penceresi kapandığında tüm oturumlar iptal edilmiş olsa da sonuç yayını tamamlanabilir.
+
 Önceki sürümde atama ve takvim olmadan yayımlanmış sınavların şema geçişinde yayın durumu taslağa alınır. Soru, cevap ve oturum kayıtları korunur. Önceden oluşturulmuş oturumu bulunan öğrenci, kendi kaydına erişebilir. Eski oturumların tümü kapandığında eğitmen sonuçlarını yeniden yayımlayabilir.
 
 ### Oturum, süre ve cevap kaydı
+
+**Sınava gir** ve **Sınava devam et** düğmeleri tarayıcıdan tam ekran ister. Tarayıcı isteği reddederse öğrenci sınava devam edebilir veya sınav içindeki **Tam ekran** düğmesini kullanabilir.
 
 API, sınavın genel kapanışını da dikkate alarak sunucu saatiyle oturum bitişini belirler. Arayüzdeki sayaç bu zamanın görsel karşılığıdır. Yeniden bağlanan öğrenci aynı oturuma döner. Her cevap bir istek kimliği taşır. Aynı isteğin tekrarı ikinci bir cevap üretmez. Soru kimliği oturumun o anki sorusuyla eşleşmelidir. Sınavın ham puanı, doğru cevap sayısının toplam soru sayısına oranının 100 ile çarpılmasıyla hesaplanır. Boş kalan sorular sıfır puan getirir.
 

@@ -128,6 +128,12 @@ internal sealed class PostgresExamStore : IExamStore
         await LockScopedTransactionAsync(db, studentId, cancellation);
 
         var now = UtcNow();
+        if (scope.LoginId is { } loginId && !await db.LoginSessions.AnyAsync(
+            session => session.Id == loginId && session.UserId == scope.ActorId && session.ExpiresAt > now,
+            cancellation))
+        {
+            throw new ApiError(401, "Oturum artık geçerli değil.");
+        }
         var (state, sessionRecords) = await LoadScopedAsync(db, scope, cancellation);
         SessionExpiry.Complete(state, now);
         var result = change(state, now);

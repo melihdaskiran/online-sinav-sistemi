@@ -71,6 +71,7 @@ internal sealed class ExamSession
     public required DateTimeOffset Deadline { get; init; }
     public string Status { get; set; } = "active";
     public DateTimeOffset? CompletedAt { get; set; }
+    public bool CountsTowardGrade => CompletedAt.HasValue && Status is ("submitted" or "expired");
     public DateTimeOffset QuestionOpenedAt { get; set; }
     public AnswerDraft? AnswerDraft { get; set; }
     public List<string> SelectedQuestionIds { get; init; } = [];

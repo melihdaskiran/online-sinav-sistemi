@@ -3,6 +3,27 @@ namespace Exam.Api.Tests;
 public sealed class ExamStatisticsTests
 {
     [Fact]
+    public void CancelledAttemptCountsAsParticipationWithoutContributingToGrades()
+    {
+        var cancelled = ReportFixture.Attempt("cancelled", [false], ["tab_hidden"]);
+        cancelled.Status = "cancelled";
+        cancelled.SelectedQuestionIds.Add("q1");
+        var submitted = ReportFixture.Attempt("submitted", [true]);
+
+        var report = ReportFixture.Report(ReportFixture.Exam(1, "adaptive"), [cancelled, submitted]);
+
+        Assert.Equal(2, report.AttemptCount);
+        Assert.Equal(1, report.CompletedCount);
+        Assert.Equal(100d, report.Mean);
+        Assert.Equal(1, Assert.Single(report.Questions).AnsweredCount);
+        Assert.Equal(1d, Assert.Single(report.Questions).CorrectRate);
+        var excluded = Assert.Single(report.Attempts, attempt => attempt.Status == "cancelled");
+        Assert.Null(excluded.Score);
+        Assert.Equal(5, excluded.RiskScore);
+        Assert.Empty(excluded.SelectionSteps);
+    }
+
+    [Fact]
     public void CorrectedItemTotalMatchesKnownFixedExamResponseMatrix()
     {
         bool[][] patterns = [[true, true, true], [true, true, false], [false, false, true], [false, false, false]];

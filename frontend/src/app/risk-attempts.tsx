@@ -5,7 +5,7 @@ import { Input } from "../components/ui/input";
 import { api, errorMessage } from "./api";
 import { MutationFeedback, searchText, type FormState } from "./staff-ui";
 
-const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu" };
+const statusLabels = { active: "Sürüyor", submitted: "Teslim edildi", expired: "Süre doldu", cancelled: "İptal edildi" };
 const reviewLabels = { pending: "Bekliyor", reviewed: "İncelendi" };
 const eventLabels: Record<string, { name: string; description: string }> = {
   tab_hidden: { name: "Sekmenin gizlenmesi", description: "Sekme görünürlüğü kayboldu" },
@@ -102,6 +102,7 @@ function SelectionDetails({ attempt }: { attempt: RiskAttempt }) {
 
 export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; reload: () => void }) {
   const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
   const [review, setReview] = useState("all");
   const [scoredOnly, setScoredOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(batchSize);
@@ -111,9 +112,10 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
   const list = useRef<HTMLUListElement>(null);
   const nextEntryIndex = useRef<number | null>(null);
   const term = searchText(query.trim());
-  const filtered = Boolean(term || review !== "all" || scoredOnly);
+  const filtered = Boolean(term || status !== "all" || review !== "all" || scoredOnly);
   const matches = attempts
     .filter(attempt => searchText(attempt.studentName).includes(term)
+      && (status === "all" || attempt.status === status)
       && (review === "all" || attempt.reviewStatus === review)
       && (!scoredOnly || attempt.riskScore > 0))
     .sort((first, second) => Number(first.reviewStatus === "reviewed") - Number(second.reviewStatus === "reviewed")
@@ -127,6 +129,7 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
 
   function clearFilters() {
     setQuery("");
+    setStatus("all");
     setReview("all");
     setScoredOnly(false);
     setVisibleCount(batchSize);
@@ -150,6 +153,21 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
     }
   }
 
+  async function cancelAttempt(attempt: RiskAttempt) {
+    if (formState.pending || attempt.status !== "active") return;
+    if (!window.confirm(`${attempt.studentName} adlı öğrencinin oturumu iptal edilsin mi? Bu oturum kapatılır ve puanlanmaz.`)) return;
+    setFormState({ pending: true });
+    try {
+      await api<void>(`/sessions/${encodeURIComponent(attempt.id)}/cancel`, { method: "POST" });
+      count.current?.focus();
+      setFormState({ success: "Öğrencinin sınav oturumu iptal edildi." });
+    } catch (error) {
+      setFormState({ error: errorMessage(error) });
+    } finally {
+      reload();
+    }
+  }
+
   if (!attempts.length) return <p className="empty-state">Bu sınav için henüz oturum bulunmuyor.</p>;
 
   return (
@@ -161,6 +179,16 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
             setQuery(event.currentTarget.value);
             setVisibleCount(batchSize);
           }} />
+        </label>
+        <label className="field">
+          <span>Oturum durumu</span>
+          <select value={status} onChange={event => {
+            setStatus(event.currentTarget.value);
+            setVisibleCount(batchSize);
+          }}>
+            <option value="all">Tüm oturum durumları</option>
+            {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
         </label>
         <label className="field">
           <span>İnceleme durumu</span>
@@ -199,15 +227,22 @@ export function RiskAttempts({ attempts, reload }: { attempts: RiskAttempt[]; re
               <p className="muted">{statusLabels[attempt.status]} · {reviewLabels[attempt.reviewStatus]}</p>
               {attempt.events.length ? <RiskDetails attempt={attempt} /> : <p className="muted">Olay kaydı yok</p>}
               {attempt.selectionSteps.length > 0 && <SelectionDetails attempt={attempt} />}
-              <Button
-                variant="outline"
-                aria-disabled={formState.pending}
-                className="aria-disabled:opacity-60"
-                onClick={event => void changeReview(attempt, event.currentTarget)}
-              >
-                {attempt.reviewStatus === "reviewed" ? "Yeniden aç" : "İncelemeyi tamamla"}
-                <span className="sr-only"> · {attempt.studentName}</span>
-              </Button>
+              <div className="button-row">
+                <Button
+                  variant="outline"
+                  aria-disabled={formState.pending}
+                  className="aria-disabled:opacity-60"
+                  onClick={event => void changeReview(attempt, event.currentTarget)}
+                >
+                  {attempt.reviewStatus === "reviewed" ? "Yeniden aç" : "İncelemeyi tamamla"}
+                  <span className="sr-only"> · {attempt.studentName}</span>
+                </Button>
+                {attempt.status === "active" && (
+                  <Button variant="outline" disabled={formState.pending} onClick={() => void cancelAttempt(attempt)}>
+                    Oturumu iptal et<span className="sr-only"> · {attempt.studentName}</span>
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>

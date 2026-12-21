@@ -375,6 +375,16 @@ sessions.MapPatch("/review", async (string sessionId, ReviewRequest request, Cla
     }
     return Results.NoContent();
 }).RequireAuthorization(ExamRoles.Instructor);
+sessions.MapPost("/cancel", async (string sessionId, ClaimsPrincipal user, ExamService service,
+    ExamLiveUpdates live, CancellationToken cancellation) =>
+{
+    var loginId = user.FindFirstValue("login_session") ?? throw new ApiError(401, "Giriş yapın.");
+    if (await service.CancelSessionAsync(UserId(user), loginId, sessionId, cancellation) is { } examId)
+    {
+        live.Publish(examId);
+    }
+    return Results.NoContent();
+}).RequireAuthorization(ExamRoles.Instructor);
 
 api.MapGet("/results", (ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.ListResultsAsync(UserId(user), cancellation)).RequireAuthorization(ExamRoles.Student);

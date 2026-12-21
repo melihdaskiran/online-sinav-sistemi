@@ -31,7 +31,7 @@ export type Session = {
   examId: string;
   title: string;
   mode: "fixed" | "adaptive";
-  status: "active" | "submitted" | "expired";
+  status: "active" | "submitted" | "expired" | "cancelled";
   deadline: string;
   answeredCount: number;
   questionCount: number;
@@ -281,8 +281,15 @@ export function ExamSession({ session, onSession, onLeave }: {
       requestTimeout = window.setTimeout(() => controller.abort(), 10_000);
       try {
         await api<void>(`${path}/heartbeat`, { method: "POST", signal: controller.signal });
-      } catch {
-        // Presence telemetry must not interrupt the exam.
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 410 && !controller.signal.aborted) {
+          try {
+            const next = await api<Session>(path, { signal: controller.signal });
+            if (!controller.signal.aborted) onSession(next);
+          } catch {
+            // The next heartbeat retries if connectivity is interrupted.
+          }
+        }
       } finally {
         window.clearTimeout(requestTimeout);
         pending = undefined;
@@ -304,7 +311,7 @@ export function ExamSession({ session, onSession, onLeave }: {
       window.removeEventListener("online", sendWhenVisible);
       pending?.abort();
     };
-  }, [active, path]);
+  }, [active, onSession, path]);
 
   useEffect(() => {
     if (!active || !localDeadlineReached || busy) return;
@@ -430,14 +437,17 @@ export function ExamSession({ session, onSession, onLeave }: {
 
   if (!active) {
     const expired = session.status === "expired";
+    const cancelled = session.status === "cancelled";
     return (
       <section className="content-panel result-panel" aria-labelledby="exam-result-title">
-        <span className={`session-symbol${expired ? " is-warning" : ""}`} aria-hidden="true">
-          {expired ? <TimerOff /> : <CheckCircle2 />}
+        <span className={`session-symbol${expired || cancelled ? " is-warning" : ""}`} aria-hidden="true">
+          {cancelled ? <TriangleAlert /> : expired ? <TimerOff /> : <CheckCircle2 />}
         </span>
-        <h1 id="exam-result-title" ref={statusHeading} tabIndex={-1}>{expired ? "Sınav süresi doldu" : "Sınav tamamlandı"}</h1>
+        <h1 id="exam-result-title" ref={statusHeading} tabIndex={-1}>
+          {cancelled ? "Sınav oturumu iptal edildi" : expired ? "Sınav süresi doldu" : "Sınav tamamlandı"}
+        </h1>
         <p className="result-title">{session.title}</p>
-        {session.result ? (
+        {cancelled ? <p className="muted">Eğitmen bu oturumu kapattı. Oturum için puan hesaplanmadı.</p> : session.result ? (
           <div className="result-grade"><strong>{gradeFormat.format(session.result.score)}</strong><span>/ 100 puan</span><small>{session.result.correctCount} / {session.result.questionCount} doğru yanıt</small></div>
         ) : (
           <div className="result-pending">

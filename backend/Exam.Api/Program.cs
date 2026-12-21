@@ -52,12 +52,8 @@ builder.Services.AddSingleton(_ => new ExamTransactionGate(Math.Clamp(databaseSe
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<CatalogService>();
-builder.Services.AddHttpClient<OpenAiQuestions>(client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(25);
-    client.MaxResponseContentBufferSize = 256 * 1024;
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-    .RemoveAllLoggers();
+AddQuestionProvider<OpenAiQuestions>(builder.Services);
+AddQuestionProvider<GeminiQuestions>(builder.Services);
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddHostedService<ExpiredLoginCleanup>();
 builder.Services.AddSingleton(ExamRetentionPolicy.Read(builder.Configuration));
@@ -276,15 +272,15 @@ var ai = questions.MapGroup("/ai").AddEndpointFilter((context, next) =>
         throw new ApiError(409, "Açık hesap değişti. Sayfayı yenileyip hesabınızı kontrol edin.");
     return next(context);
 });
-ai.MapGet("/key", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
-    catalog.GetKeyStatusAsync(UserId(user), cancellation));
-ai.MapPut("/key", (SaveApiKeyRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
-    catalog.SaveKeyAsync(UserId(user), user.FindFirstValue("login_session")!, request, cancellation));
-ai.MapDelete("/key", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
-    catalog.DeleteKeyAsync(UserId(user), user.FindFirstValue("login_session")!, cancellation));
+ai.MapGet("/key", (string? provider, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.GetKeyStatusAsync(UserId(user), provider, cancellation));
+ai.MapPut("/key", (string? provider, SaveApiKeyRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.SaveKeyAsync(UserId(user), user.FindFirstValue("login_session")!, provider, request, cancellation));
+ai.MapDelete("/key", (string? provider, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.DeleteKeyAsync(UserId(user), user.FindFirstValue("login_session")!, provider, cancellation));
 ai.MapPost("/generate", (GenerateQuestionsRequest request, ClaimsPrincipal user, CatalogService catalog,
-    OpenAiQuestions client, CancellationToken cancellation) =>
-    catalog.GenerateAsync(UserId(user), request, client, cancellation)).RequireRateLimiting("ai-questions");
+    OpenAiQuestions openAi, GeminiQuestions gemini, CancellationToken cancellation) =>
+    catalog.GenerateAsync(UserId(user), request, openAi, gemini, cancellation)).RequireRateLimiting("ai-questions");
 ai.MapPost("/import", (ImportQuestionsRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
     catalog.ImportAsync(UserId(user), request, cancellation));
 questions.MapGet("", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
@@ -393,6 +389,14 @@ static ClaimsPrincipal Principal(UserView user, string sessionId) => new(new Cla
     new(ClaimTypes.Role, user.Role),
     new("login_session", sessionId)
 ], CookieAuthenticationDefaults.AuthenticationScheme));
+
+static void AddQuestionProvider<T>(IServiceCollection services) where T : class =>
+    services.AddHttpClient<T>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(25);
+        client.MaxResponseContentBufferSize = 256 * 1024;
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        .RemoveAllLoggers();
 
 static string UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
 

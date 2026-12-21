@@ -14,6 +14,10 @@ type Draft = { prompt: string; options: string[]; correctIndex: number };
 type Choice = Draft & { selected: boolean };
 type KeyStatus = { configured: boolean };
 const path = "/questions/ai";
+const providers = {
+  gemini: { label: "Gemini", model: "Gemini 3.5 Flash-Lite", keyUrl: "https://aistudio.google.com/apikey" },
+  openai: { label: "OpenAI", model: "GPT-5.4 mini", keyUrl: "https://platform.openai.com/api-keys" },
+};
 const letters = ["A", "B", "C", "D"];
 const difficulties = { easy: "Kolay", medium: "Orta", hard: "Zor" };
 
@@ -41,7 +45,7 @@ export function AiQuestions({ currentUserId, topics, onSaved }: Props) {
               <Dialog.Title>{preview ? "Soruları incele" : "Yapay zekâ ile soru üret"}</Dialog.Title>
               <Dialog.Description className="muted">
                 {preview ? "Metinleri ve doğru cevapları kontrol edip kaydetmek istediklerinizi seçin."
-                  : "OpenAI · GPT-5.4 mini · Dört seçenekli sorular"}
+                  : "Seçtiğiniz konudan dört seçenekli sorular hazırlayın."}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -60,7 +64,12 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
   busy: boolean; setBusy: (busy: boolean) => void; setPreview: (preview: boolean) => void;
 }) {
   const headers = useMemo(() => ({ "X-Exam-User": currentUserId }), [currentUserId]);
-  const key = useRequest<KeyStatus>(path + "/key", headers);
+  const [provider, setProvider] = useState<keyof typeof providers>("gemini");
+  const geminiKey = useRequest<KeyStatus>(path + "/key?provider=gemini", headers);
+  const openAiKey = useRequest<KeyStatus>(path + "/key?provider=openai", headers);
+  const key = provider === "gemini" ? geminiKey : openAiKey;
+  const keyPath = path + "/key?provider=" + provider;
+  const { label, model, keyUrl } = providers[provider];
   const [editingKey, setEditingKey] = useState(false);
   const [feedback, setFeedback] = useState<FormState>({});
   const [topicId, setTopicId] = useState("");
@@ -86,7 +95,7 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
     if (!apiKey || busy) return;
     if (keyInput.current) keyInput.current.value = "";
     void perform(async () => {
-      await api(path + "/key", { headers, method: "PUT", body: JSON.stringify({ apiKey }) });
+      await api(keyPath, { headers, method: "PUT", body: JSON.stringify({ apiKey }) });
       setEditingKey(false);
       key.reload();
       setFeedback({ success: "Anahtar kaydedildi. Erişim, ilk üretim isteğinde kontrol edilecek." });
@@ -94,9 +103,9 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
   }
 
   function deleteKey() {
-    if (!window.confirm("Kayıtlı OpenAI anahtarı bu hesaptan kaldırılsın mı?")) return;
+    if (busy || !window.confirm(`Kayıtlı ${label} anahtarı bu hesaptan kaldırılsın mı?`)) return;
     void perform(async () => {
-      await api(path + "/key", { headers, method: "DELETE" });
+      await api(keyPath, { headers, method: "DELETE" });
       key.reload();
       setFeedback({ success: "Anahtar hesabınızdan kaldırıldı." });
     });
@@ -107,7 +116,7 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
     if (!topic || !key.data?.configured || editingKey) return;
     void perform(async () => {
       const batch = await api<Draft[]>(path + "/generate", {
-        headers, method: "POST", body: JSON.stringify({ topicId, difficulty, count }),
+        headers, method: "POST", body: JSON.stringify({ topicId, difficulty, count, provider }),
       });
       setDrafts(batch.map((draft) => ({ ...draft, selected: true })));
       setPreview(true);
@@ -127,7 +136,7 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
   if (drafts.length) return (
     <form onSubmit={saveQuestions} className="ai-review">
       <div className="form-grid ai-scroll">
-        <p className="muted">{topic?.label} · {difficulties[difficulty]} · {drafts.length} soru</p>
+        <p className="muted">{topic?.label} · {difficulties[difficulty]} · {drafts.length} soru · {model}</p>
         {drafts.map((draft, index) => (
           <DraftEditor key={index} draft={draft} index={index} busy={busy}
             update={(change) => setDrafts((current) => current.map((item, i) => i === index ? { ...item, ...change } : item))} />
@@ -148,11 +157,21 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
     </form>
   );
 
-  if (!key.data) return <RequestFeedback error={key.error} reload={key.reload} />;
   return (
     <div className="form-grid ai-scroll">
+      <label className="field">
+        <span>Yapay zekâ sağlayıcısı</span>
+        <select value={provider} disabled={busy} onChange={(event) => {
+          setProvider(event.target.value as keyof typeof providers);
+          setEditingKey(false);
+          setFeedback({});
+        }}>
+          <option value="gemini">Gemini · Gemini 3.5 Flash-Lite</option>
+          <option value="openai">OpenAI · GPT-5.4 mini</option>
+        </select>
+      </label>
       <section className="ai-key">
-        {key.data.configured && !editingKey ? (
+        {!key.data ? <RequestFeedback error={key.error} reload={key.reload} /> : key.data.configured && !editingKey ? (
           <div className="button-row">
             <span className="ai-key-ready"><CheckCircle2 size={17} aria-hidden /> Anahtar kayıtlı</span>
             <Button size="compact" variant="outline" disabled={busy}
@@ -160,14 +179,14 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
             <Button size="compact" variant="ghost" disabled={busy} onClick={deleteKey}>Kaldır</Button>
           </div>
         ) : (
-          <form onSubmit={saveKey} className="form-grid">
+          <form key={provider} onSubmit={saveKey} className="form-grid">
             <label className="field">
-              <span className="button-row"><KeyRound size={16} aria-hidden /> OpenAI API anahtarı</span>
-              <Input type="password" ref={keyInput} required minLength={20} maxLength={512} placeholder="sk-…"
+              <span className="button-row"><KeyRound size={16} aria-hidden /> {label} API anahtarı</span>
+              <Input type="password" ref={keyInput} required minLength={20} maxLength={512} placeholder={provider === "openai" ? "sk-…" : undefined}
                 autoComplete="off" spellCheck={false} disabled={busy} />
             </label>
             <p className="muted">Sunucuda şifrelenir ve yalnızca hesabınız için kullanılır.{" "}
-              <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI’dan anahtar alın</a>
+              <a href={keyUrl} target="_blank" rel="noopener noreferrer">{label} anahtarı alın</a>
             </p>
             <div className="button-row">
               <Button type="submit" size="compact" disabled={busy}>{busy ? "Kaydediliyor…" : "Anahtarı kaydet"}</Button>
@@ -202,11 +221,11 @@ function Workshop({ currentUserId, topics, onSaved, busy, setBusy, setPreview }:
               </select>
             </label>
           </div>
-          <p className="muted">Üretim için ders ve konu adı, zorluk ve soru sayısı OpenAI’a gönderilir.
+          <p className="muted">Üretim için ders ve konu adı, zorluk ve soru sayısı seçtiğiniz sağlayıcıya gönderilir.
             API kullanımı ücretli olabilir. Sorular önce önizlemede açılır.</p>
-          <Button type="submit" disabled={!topic || busy || !key.data.configured || editingKey}>
+          <Button type="submit" disabled={!topic || busy || !key.data?.configured || editingKey}>
             <Sparkles size={17} aria-hidden />
-            {busy && key.data.configured && !editingKey ? "İşleniyor…" : `${count} soru üret`}
+            {busy && key.data?.configured && !editingKey ? "İşleniyor…" : `${count} soru üret`}
           </Button>
         </form>
       )}

@@ -8,6 +8,7 @@ namespace Exam.Api;
 internal sealed class InstructorApiKey
 {
     public required string InstructorId { get; init; }
+    public required string Provider { get; init; }
     public required string ProtectedKey { get; set; }
 }
 
@@ -49,8 +50,8 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         modelBuilder.Entity<InstructorApiKey>(key =>
         {
             key.ToTable("instructor_api_keys");
-            key.HasKey(item => item.InstructorId);
-            key.HasOne<ExamUser>().WithOne().HasForeignKey<InstructorApiKey>(item => item.InstructorId)
+            key.HasKey(item => new { item.InstructorId, item.Provider });
+            key.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

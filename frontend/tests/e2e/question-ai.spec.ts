@@ -6,6 +6,18 @@ const accountHeaders = (id: string) => ({ ...headers, "X-Exam-User": id });
 const ai = "/api/questions/ai";
 const sample = { prompt: "FIFO hangi yapıda kullanılır?", options: ["Yığın", "Kuyruk", "Ağaç", "Küme"], correctIndex: 1 };
 const sampleKey = () => "sk-" + randomUUID();
+const geminiKey = () => "AIza" + randomUUID().replaceAll("-", "") + "abc";
+const geminiPath = ai + "/key?provider=gemini";
+const openAiPath = ai + "/key?provider=openai";
+
+async function expectKeys(api: APIRequestContext, id: string, gemini: boolean, openai: boolean) {
+  const headers = accountHeaders(id);
+  for (const [path, configured] of [[geminiPath, gemini], [openAiPath, openai], [ai + "/key", openai]] as const) {
+    const response = await api.get(path, { headers });
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ configured });
+  }
+}
 
 async function login(context: APIRequestContext, email: string, password: string) {
   const result = await context.post("/api/auth/login", { headers, data: { email, password } });
@@ -32,19 +44,18 @@ async function setup(admin: APIRequestContext, instructor: APIRequestContext) {
   return { owner, create, topicId: (await topic.json()).id as string };
 }
 
-test("Yapay zekâ önizlemesi yalnızca seçilen ve düzenlenen soruları kaydeder", async ({ request, page }) => {
+test("Gemini varsayılandır, sağlayıcı anahtarları ayrıdır ve yalnızca seçilen sorular kaydedilir", async ({ request, page }) => {
   const { owner, topicId, create } = await setup(request, page.request);
   const headers = accountHeaders(owner.id);
   const settings = { topicId, difficulty: "hard", count: 2 };
   for (const count of [0, 11, 2]) {
-    const response = await page.request.post(ai + "/generate", { headers, data: { ...settings, count } });
+    const response = await page.request.post(ai + "/generate", { headers, data: { ...settings, provider: "gemini", count } });
     expect(response.status()).toBe(400);
-    expect((await response.json()).message).toContain(count === 2 ? "anahtar" : "1–10");
+    expect((await response.json()).message).toContain(count === 2 ? "Gemini" : "1–10");
   }
 
   // Intercept only generation. Login, key lifecycle, topic selection and import use the real local API.
-  await page.route("**/api/questions/ai/generate", async (route) => {
-    expect(route.request().postDataJSON()).toEqual(settings);
+  await page.route("**/api/questions/ai/generate**", async (route) => {
     await route.fulfill({ json: [sample, { ...sample, prompt: "Kuyruk nasıl çalışır?" }] });
   });
   await page.goto("/");
@@ -52,15 +63,29 @@ test("Yapay zekâ önizlemesi yalnızca seçilen ve düzenlenen soruları kayded
   const trigger = page.getByRole("button", { name: "Yapay zekâ ile üret" });
   await trigger.click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("OpenAI API anahtarı").fill(sampleKey());
-  await dialog.getByRole("button", { name: "Anahtarı kaydet" }).click();
-  await expect(dialog.getByText("Anahtar kayıtlı", { exact: true })).toBeVisible();
-  expect(await (await page.request.get(ai + "/key", { headers })).json()).toEqual({ configured: true });
-  await dialog.getByLabel("Ders ve konu").selectOption(topicId);
-  await dialog.getByLabel("Soru sayısı").selectOption("2");
-  await dialog.getByLabel("Zorluk").selectOption("hard");
-  await dialog.getByRole("button", { name: "2 soru üret" }).click();
-  await expect(dialog.getByText("Soruları incele")).toBeVisible();
+  const provider = dialog.getByLabel("Yapay zekâ sağlayıcısı");
+  const gemini = dialog.getByLabel("Gemini API anahtarı");
+  const openai = dialog.getByLabel("OpenAI API anahtarı");
+  const saveKey = dialog.getByRole("button", { name: "Anahtarı kaydet" });
+  const configured = dialog.getByText("Anahtar kayıtlı", { exact: true });
+  async function preview(selected: "gemini" | "openai") {
+    await expect(provider).toHaveValue(selected);
+    await dialog.getByLabel("Ders ve konu").selectOption(topicId);
+    await dialog.getByLabel("Soru sayısı").selectOption("2");
+    await dialog.getByLabel("Zorluk").selectOption("hard");
+    const [generated] = await Promise.all([
+      page.waitForRequest("**/api/questions/ai/generate**"),
+      dialog.getByRole("button", { name: "2 soru üret" }).click(),
+    ]);
+    expect(generated.postDataJSON()).toEqual({ ...settings, provider: selected });
+    await expect(dialog.getByText("Soruları incele")).toBeVisible();
+  }
+  await expect(provider).toHaveValue("gemini");
+  await gemini.fill(geminiKey());
+  await saveKey.click();
+  await expect(configured).toBeVisible();
+  await expectKeys(page.request, owner.id, true, false);
+  await preview("gemini");
   expect(await (await page.request.get("/api/questions")).json()).toEqual([]);
   await page.setViewportSize({ width: 375, height: 750 });
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -79,18 +104,32 @@ test("Yapay zekâ önizlemesi yalnızca seçilen ve düzenlenen soruları kayded
   expect(duplicate.status()).toBe(409);
   expect(await (await page.request.get("/api/questions")).json()).toEqual(saved);
   await trigger.click();
+  await expect(provider).toHaveValue("gemini");
+  await expect(configured).toBeVisible();
+  await provider.selectOption("openai");
+  await expect(openai).toBeEmpty();
+  await openai.fill(sampleKey());
+  await saveKey.click();
+  await expect(configured).toBeVisible();
+  await expectKeys(page.request, owner.id, true, true);
+  await preview("openai");
+  page.once("dialog", (prompt) => prompt.accept());
+  await dialog.getByRole("button", { name: "Ayarlara dön" }).click();
+  expect(await (await page.request.get("/api/questions")).json()).toEqual(saved);
+  await provider.selectOption("gemini");
+  await expect(configured).toBeVisible();
   page.once("dialog", (prompt) => prompt.accept());
   await dialog.getByRole("button", { name: "Kaldır" }).click();
-  await expect(dialog.getByLabel("OpenAI API anahtarı")).toBeEmpty();
-  expect(await (await page.request.get(ai + "/key", { headers })).json()).toEqual({ configured: false });
+  await expect(gemini).toBeEmpty();
+  await expectKeys(page.request, owner.id, false, true);
 
   // A second tab replaces the cookie while the first instructor's key form is still open.
   const peer = await create("instructor");
   await login(page.request, peer.email, peer.password);
-  await dialog.getByLabel("OpenAI API anahtarı").fill(sampleKey());
-  await dialog.getByRole("button", { name: "Anahtarı kaydet" }).click();
+  await gemini.fill(geminiKey());
+  await saveKey.click();
   await expect(dialog.getByRole("alert")).toContainText("Açık hesap değişti");
-  expect(await (await page.request.get(ai + "/key", { headers: accountHeaders(peer.id) })).json()).toEqual({ configured: false });
+  await expectKeys(page.request, peer.id, false, false);
 });
 
 test("Yapay zekâ erişimi eğitmene özeldir ve kurtarma veya devre dışı bırakma anahtarı temizler",
@@ -107,6 +146,12 @@ test("Yapay zekâ erişimi eğitmene özeldir ve kurtarma veya devre dışı bı
       for (const endpoint of ["/generate", "/import"]) {
         expect((await other.post(ai + endpoint, { headers: accountHeaders(peer.id), data })).status()).toBe(404);
       }
+      const legacy = await api.post(ai + "/generate", { headers, data: { topicId, difficulty: "easy", count: 1 } });
+      expect(legacy.status()).toBe(400);
+      expect((await legacy.json()).message).toContain("OpenAI");
+      expect((await api.get(ai + "/key?provider=unknown", { headers })).status()).toBe(400);
+      expect((await api.put(geminiPath, { headers, data: { apiKey: sampleKey() } })).status()).toBe(400);
+      expect((await api.put(openAiPath, { headers, data: { apiKey: geminiKey() } })).status()).toBe(400);
       expect((await api.put(ai + "/key", { headers, data: { apiKey: "invalid" } })).status()).toBe(400);
       async function store() {
         const response = await api.put(ai + "/key", { headers, data: { apiKey: sampleKey() } });
@@ -115,12 +160,15 @@ test("Yapay zekâ erişimi eğitmene özeldir ve kurtarma veya devre dışı bı
       }
       await store();
       await store();
-      expect(await (await other.get(ai + "/key", { headers: accountHeaders(peer.id) })).json()).toEqual({ configured: false });
+      await expectKeys(api, owner.id, false, true);
+      expect((await api.put(geminiPath, { headers, data: { apiKey: geminiKey() } })).status()).toBe(200);
+      await expectKeys(other, peer.id, false, false);
       expect((await api.delete(ai + "/key", { headers: accountHeaders(peer.id) })).status()).toBe(409);
-      expect(await (await api.get(ai + "/key", { headers })).json()).toEqual({ configured: true });
+      await expectKeys(api, owner.id, true, true);
       await login(other, student.email, student.password);
       for (const context of [request, other]) {
         expect((await context.get(ai + "/key")).status()).toBe(403);
+        expect((await context.get(geminiPath)).status()).toBe(403);
         expect((await context.put(ai + "/key", { headers, data: { apiKey: sampleKey() } })).status()).toBe(403);
         expect((await context.post(ai + "/import", { headers, data })).status()).toBe(403);
       }
@@ -134,12 +182,14 @@ test("Yapay zekâ erişimi eğitmene özeldir ve kurtarma veya devre dışı bı
       expect(recovered.status()).toBe(204);
       expect((await api.get(ai + "/key")).status()).toBe(401);
       await login(api, owner.email, newPassword);
-      expect(await (await api.get(ai + "/key", { headers })).json()).toEqual({ configured: false });
+      await expectKeys(api, owner.id, false, false);
       await store();
+      expect((await api.put(geminiPath, { headers, data: { apiKey: geminiKey() } })).status()).toBe(200);
+      await expectKeys(api, owner.id, true, true);
       for (const disabled of [true, false]) {
         expect((await request.patch(userPath + "/status", { headers, data: { disabled } })).status()).toBe(200);
       }
       await login(api, owner.email, newPassword);
-      expect(await (await api.get(ai + "/key", { headers })).json()).toEqual({ configured: false });
+      await expectKeys(api, owner.id, false, false);
     } finally { await other.dispose(); }
   });

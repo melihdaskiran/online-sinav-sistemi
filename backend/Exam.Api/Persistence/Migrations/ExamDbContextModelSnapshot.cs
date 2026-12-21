@@ -265,11 +265,14 @@ namespace Exam.Api.Persistence.Migrations
                     b.Property<string>("InstructorId")
                         .HasColumnType("text");
 
+                    b.Property<string>("Provider")
+                        .HasColumnType("text");
+
                     b.Property<string>("ProtectedKey")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.HasKey("InstructorId");
+                    b.HasKey("InstructorId", "Provider");
 
                     b.ToTable("instructor_api_keys", (string)null);
                 });
@@ -564,8 +567,8 @@ namespace Exam.Api.Persistence.Migrations
             modelBuilder.Entity("Exam.Api.InstructorApiKey", b =>
                 {
                     b.HasOne("Exam.Api.ExamUser", null)
-                        .WithOne()
-                        .HasForeignKey("Exam.Api.InstructorApiKey", "InstructorId")
+                        .WithMany()
+                        .HasForeignKey("InstructorId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

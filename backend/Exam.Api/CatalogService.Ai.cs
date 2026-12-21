@@ -10,21 +10,33 @@ internal sealed class SaveApiKeyRequest
 }
 
 internal sealed record ApiKeyStatus(bool Configured);
-internal sealed record GenerateQuestionsRequest(string? TopicId, string? Difficulty, int Count);
+internal sealed record GenerateQuestionsRequest(string? TopicId, string? Difficulty, int Count, string? Provider = null);
 internal sealed record DraftInput(string? Prompt, string?[]? Options, int? CorrectIndex);
 internal sealed record QuestionDraft(string Prompt, string[] Options, int CorrectIndex);
 internal sealed record ImportQuestionsRequest(string? TopicId, string? Difficulty, DraftInput?[]? Questions);
 
 internal sealed partial class CatalogService
 {
-    private IDataProtector KeyProtector(string instructorId) =>
-        dataProtection.CreateProtector("Exam.OpenAI.v1", instructorId);
-
-    public async Task<ApiKeyStatus> GetKeyStatusAsync(string instructorId, CancellationToken cancellation)
+    private static string RequireProvider(string? provider) => provider switch
     {
+        // Keep existing API clients on OpenAI. The browser sends its Gemini default explicitly.
+        null or "openai" => "openai",
+        "gemini" => "gemini",
+        _ => throw new ApiError(400, "Geçerli bir yapay zekâ sağlayıcısı seçin.")
+    };
+
+    private static string ProviderName(string provider) => provider == "gemini" ? "Gemini" : "OpenAI";
+
+    private IDataProtector KeyProtector(string instructorId, string provider) =>
+        dataProtection.CreateProtector(provider == "gemini" ? "Exam.Gemini.v1" : "Exam.OpenAI.v1", instructorId);
+
+    public async Task<ApiKeyStatus> GetKeyStatusAsync(string instructorId, string? provider, CancellationToken cancellation)
+    {
+        var selected = RequireProvider(provider);
         await using var db = await factory.CreateDbContextAsync(cancellation);
         await RequireInstructorAsync(db, instructorId, cancellation);
-        return new(await db.InstructorApiKeys.AnyAsync(item => item.InstructorId == instructorId, cancellation));
+        return new(await db.InstructorApiKeys.AnyAsync(item => item.InstructorId == instructorId &&
+            item.Provider == selected, cancellation));
     }
 
     // A recovery can revoke the cookie while a key update is waiting for the transaction lock.
@@ -36,38 +48,49 @@ internal sealed partial class CatalogService
             throw new ApiError(401, "Oturum artık geçerli değil.");
     }
 
-    public Task<ApiKeyStatus> SaveKeyAsync(string instructorId, string sessionId, SaveApiKeyRequest request,
+    public Task<ApiKeyStatus> SaveKeyAsync(string instructorId, string sessionId, string? provider, SaveApiKeyRequest request,
         CancellationToken cancellation)
     {
+        var selected = RequireProvider(provider);
         var key = request.ApiKey?.Trim();
-        if (key is not { Length: >= 20 and <= 512 } || !key.StartsWith("sk-", StringComparison.Ordinal) ||
-            !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+        if (key is not { Length: >= 20 and <= 512 } ||
+            (selected == "openai") != key.StartsWith("sk-", StringComparison.Ordinal) ||
+            !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
         {
-            throw new ApiError(400, "OpenAI API anahtarının biçimini kontrol edin.");
+            throw new ApiError(400, $"{ProviderName(selected)} API anahtarının biçimini kontrol edin.");
         }
-        var protectedKey = KeyProtector(instructorId).Protect(key);
+        var protectedKey = KeyProtector(instructorId, selected).Protect(key);
         return WriteAsync(instructorId, async db =>
         {
             await RequireKeySessionAsync(db, instructorId, sessionId, cancellation);
-            var item = await db.InstructorApiKeys.SingleOrDefaultAsync(k => k.InstructorId == instructorId, cancellation);
+            var item = await db.InstructorApiKeys.SingleOrDefaultAsync(k => k.InstructorId == instructorId &&
+                k.Provider == selected, cancellation);
             if (item is null)
-                db.InstructorApiKeys.Add(new InstructorApiKey { InstructorId = instructorId, ProtectedKey = protectedKey });
+                db.InstructorApiKeys.Add(new InstructorApiKey
+                    { InstructorId = instructorId, Provider = selected, ProtectedKey = protectedKey });
             else item.ProtectedKey = protectedKey;
             return new ApiKeyStatus(true);
         }, cancellation);
     }
 
-    public Task<ApiKeyStatus> DeleteKeyAsync(string instructorId, string sessionId, CancellationToken cancellation) =>
-        WriteAsync(instructorId, async db =>
+    public Task<ApiKeyStatus> DeleteKeyAsync(string instructorId, string sessionId, string? provider,
+        CancellationToken cancellation)
+    {
+        var selected = RequireProvider(provider);
+        return WriteAsync(instructorId, async db =>
         {
             await RequireKeySessionAsync(db, instructorId, sessionId, cancellation);
-            await db.InstructorApiKeys.Where(k => k.InstructorId == instructorId).ExecuteDeleteAsync(cancellation);
+            await db.InstructorApiKeys.Where(k => k.InstructorId == instructorId && k.Provider == selected)
+                .ExecuteDeleteAsync(cancellation);
             return new ApiKeyStatus(false);
         }, cancellation);
+    }
 
     public async Task<QuestionDraft[]> GenerateAsync(string instructorId, GenerateQuestionsRequest request,
-        OpenAiQuestions client, CancellationToken cancellation)
+        OpenAiQuestions openAi, GeminiQuestions gemini, CancellationToken cancellation)
     {
+        var provider = RequireProvider(request.Provider);
+        var providerName = ProviderName(provider);
         var topicId = RequireText(request.TopicId, "Konu kimliği", 1, 100);
         var difficulty = RequireDifficulty(request.Difficulty);
         RequireCount(request.Count);
@@ -82,18 +105,20 @@ internal sealed partial class CatalogService
                 ?? throw TopicNotFound();
             (course, topic) = (names.Course, names.Topic);
             var stored = await db.InstructorApiKeys.AsNoTracking()
-                .SingleOrDefaultAsync(item => item.InstructorId == instructorId, cancellation)
-                ?? throw new ApiError(400, "Önce OpenAI API anahtarınızı kaydedin.");
+                .SingleOrDefaultAsync(item => item.InstructorId == instructorId && item.Provider == provider, cancellation)
+                ?? throw new ApiError(400, $"Önce {providerName} API anahtarınızı kaydedin.");
             try
             {
-                key = KeyProtector(instructorId).Unprotect(stored.ProtectedKey);
+                key = KeyProtector(instructorId, provider).Unprotect(stored.ProtectedKey);
             }
             catch (CryptographicException)
             {
-                throw new ApiError(409, "Kayıtlı anahtar okunamadı. OpenAI API anahtarınızı tekrar kaydedin.");
+                throw new ApiError(409, $"Kayıtlı anahtar okunamadı. {providerName} API anahtarınızı tekrar kaydedin.");
             }
         }
-        return await client.GenerateAsync(key, course, topic, difficulty, request.Count, cancellation);
+        return provider == "gemini"
+            ? await gemini.GenerateAsync(key, course, topic, difficulty, request.Count, cancellation)
+            : await openAi.GenerateAsync(key, course, topic, difficulty, request.Count, cancellation);
     }
 
     public Task<QuestionView[]> ImportAsync(string instructorId, ImportQuestionsRequest request, CancellationToken cancellation)

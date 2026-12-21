@@ -52,6 +52,12 @@ builder.Services.AddSingleton(_ => new ExamTransactionGate(Math.Clamp(databaseSe
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();
 builder.Services.AddSingleton<CatalogService>();
+builder.Services.AddHttpClient<OpenAiQuestions>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+    client.MaxResponseContentBufferSize = 256 * 1024;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RemoveAllLoggers();
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddHostedService<ExpiredLoginCleanup>();
 builder.Services.AddSingleton(ExamRetentionPolicy.Read(builder.Configuration));
@@ -86,6 +92,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("credentials", context => RateLimitPartition.GetFixedWindowLimiter(
         credentialSource.PartitionKey(context),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("ai-questions", context => RateLimitPartition.GetFixedWindowLimiter(
+        UserId(context.User),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("exam-heartbeat", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue("login_session") ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 18, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -260,6 +269,24 @@ courses.MapPatch("/{courseId}/topics/{topicId}", (string courseId, string topicI
     catalog.SaveTopicAsync(UserId(user), courseId, topicId, request, cancellation));
 
 var questions = api.MapGroup("/questions").RequireAuthorization(ExamRoles.Instructor);
+var ai = questions.MapGroup("/ai").AddEndpointFilter((context, next) =>
+{
+    // Another tab may have replaced the shared login cookie since this screen opened.
+    if (context.HttpContext.Request.Headers["X-Exam-User"].ToString() != UserId(context.HttpContext.User))
+        throw new ApiError(409, "Açık hesap değişti. Sayfayı yenileyip hesabınızı kontrol edin.");
+    return next(context);
+});
+ai.MapGet("/key", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.GetKeyStatusAsync(UserId(user), cancellation));
+ai.MapPut("/key", (SaveApiKeyRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.SaveKeyAsync(UserId(user), user.FindFirstValue("login_session")!, request, cancellation));
+ai.MapDelete("/key", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.DeleteKeyAsync(UserId(user), user.FindFirstValue("login_session")!, cancellation));
+ai.MapPost("/generate", (GenerateQuestionsRequest request, ClaimsPrincipal user, CatalogService catalog,
+    OpenAiQuestions client, CancellationToken cancellation) =>
+    catalog.GenerateAsync(UserId(user), request, client, cancellation)).RequireRateLimiting("ai-questions");
+ai.MapPost("/import", (ImportQuestionsRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
+    catalog.ImportAsync(UserId(user), request, cancellation));
 questions.MapGet("", (ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>
     catalog.ListQuestionsAsync(UserId(user), cancellation));
 questions.MapPost("", (CreateQuestionRequest request, ClaimsPrincipal user, CatalogService catalog, CancellationToken cancellation) =>

@@ -2,7 +2,7 @@
 
 Öğrencilerin süreli çoktan seçmeli sınavlara katıldığı, eğitmenlerin soru bankası ve sınav oluşturup sonuçları inceleyebildiği bir bilgisayar mühendisliği bitirme projesi. Aynı uygulamada sabit ve adaptif sınavlar yürütülür. Tarayıcı ve sunucu olaylarından üretilen risk puanı eğitmenin inceleme sırasını belirlemesine yardımcı olur. Not, yalnızca sınav yanıtlarından hesaplanır.
 
-[Kurulum](#kurulum) · [Demo akışı](#demo-akışı) · [Teknik değerlendirme](docs/bitirme-projesi-degerlendirme.md)
+[Kurulum](#kurulum) · [Demo akışı](#demo-akışı) · [Yapay zekâ ile soru üretimi](docs/yapay-zeka.md) · [Teknik değerlendirme](docs/bitirme-projesi-degerlendirme.md)
 
 ## Demo akışı
 

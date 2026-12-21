@@ -1,8 +1,10 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Exam.Api;
 
-internal sealed class CatalogService(IDbContextFactory<ExamDbContext> factory, ExamTransactionGate transactionGate)
+internal sealed partial class CatalogService(IDbContextFactory<ExamDbContext> factory, ExamTransactionGate transactionGate,
+    IDataProtectionProvider dataProtection)
 {
     private const string DefaultCourseName = "Genel";
     private const string DefaultCourseNormalizedName = "GENEL";
@@ -92,22 +94,8 @@ internal sealed class CatalogService(IDbContextFactory<ExamDbContext> factory, E
     public Task<QuestionView> SaveQuestionAsync(string instructorId, string? questionId, CreateQuestionRequest request,
         CancellationToken cancellation)
     {
-        var prompt = RequireText(request.Prompt, "Soru metni", 3, 500);
-        var difficulty = request.Difficulty;
-        if (difficulty is not ("easy" or "medium" or "hard"))
-        {
-            throw new ApiError(400, "Geçerli bir zorluk düzeyi seçin.");
-        }
-        if (request.Options is not { Length: >= 2 and <= 6 } choices ||
-            request.CorrectIndex is not int correctIndex || correctIndex < 0 || correctIndex >= choices.Length)
-        {
-            throw new ApiError(400, "2–6 seçenek ve geçerli bir doğru cevap gerekir.");
-        }
-        var options = choices.Select(choice => RequireText(choice, "Seçenek", 1, 200)).ToArray();
-        if (options.Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Length)
-        {
-            throw new ApiError(400, "Cevap seçenekleri farklı olmalıdır.");
-        }
+        var difficulty = RequireDifficulty(request.Difficulty);
+        var (prompt, options, correctIndex) = ValidateQuestion(request.Prompt, request.Options, request.CorrectIndex);
 
         return WriteAsync(instructorId, async db =>
         {
@@ -124,6 +112,25 @@ internal sealed class CatalogService(IDbContextFactory<ExamDbContext> factory, E
             else db.Entry(existing).CurrentValues.SetValues(question);
             return View(question);
         }, cancellation);
+    }
+
+    private static string RequireDifficulty(string? value) => value is "easy" or "medium" or "hard"
+        ? value : throw new ApiError(400, "Geçerli bir zorluk düzeyi seçin.");
+
+    private static QuestionDraft ValidateQuestion(string? text, string?[]? choices, int? index)
+    {
+        var prompt = RequireText(text, "Soru metni", 3, 500);
+        if (choices is not { Length: >= 2 and <= 6 } ||
+            index is not int correctIndex || correctIndex < 0 || correctIndex >= choices.Length)
+        {
+            throw new ApiError(400, "2–6 seçenek ve geçerli bir doğru cevap gerekir.");
+        }
+        var options = choices.Select(choice => RequireText(choice, "Seçenek", 1, 200)).ToArray();
+        if (options.Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Length)
+        {
+            throw new ApiError(400, "Cevap seçenekleri farklı olmalıdır.");
+        }
+        return new QuestionDraft(prompt, options, correctIndex);
     }
 
     public Task<QuestionView> ArchiveQuestionAsync(string instructorId, string questionId, QuestionArchiveRequest request,

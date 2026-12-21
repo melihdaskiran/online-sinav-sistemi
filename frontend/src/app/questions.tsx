@@ -6,6 +6,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { api, errorMessage } from "./api";
+import { AiQuestions } from "./ai-questions";
 import { catalogTopics, type Course } from "./catalog";
 import { MutationFeedback, Panel, RequestFeedback, searchText, useRequest, type FormState } from "./staff-ui";
 
@@ -128,7 +129,7 @@ function QuestionForm({ question, topics, onSaved, onCancel }: {
   );
 }
 
-export function Questions() {
+export function Questions({ currentUserId }: { currentUserId: string }) {
   const questions = useRequest<Question[]>("/questions");
   const courses = useRequest<Course[]>("/courses");
   const [state, setState] = useState<FormState>({});
@@ -209,9 +210,15 @@ export function Questions() {
     <div className="form-grid question-workspace">
       <header className="section-heading-row">
         <div className="page-heading"><h1>Soru bankası</h1></div>
-        <Button disabled={Boolean(editing)} onClick={() => formHeading.current?.focus()}>
-          <Plus size={18} aria-hidden="true" /> Yeni soru
-        </Button>
+        <div className="button-row">
+          <AiQuestions currentUserId={currentUserId} topics={topics} onSaved={(count) => {
+            resetFilters();
+            refreshBank(`${count} soru bankaya eklendi.`);
+          }} />
+          <Button disabled={Boolean(editing)} onClick={() => formHeading.current?.focus()}>
+            <Plus size={18} aria-hidden="true" /> Yeni soru
+          </Button>
+        </div>
       </header>
       <div className="section-grid">
         <Panel title="Sorular" headingRef={bankHeading}>

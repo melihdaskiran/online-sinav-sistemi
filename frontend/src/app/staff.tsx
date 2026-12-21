@@ -741,5 +741,5 @@ export function Staff({ role, section, currentUserId }: StaffProps) {
   if (section === "reports" || section === "risk") {
     return <Reports risk={section === "risk"} />;
   }
-  return <Questions />;
+  return <Questions currentUserId={currentUserId} />;
 }

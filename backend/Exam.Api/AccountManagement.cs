@@ -68,6 +68,7 @@ internal sealed class AccountManagement(IDbContextFactory<ExamDbContext> factory
             // Update the account row before revoking tickets so a concurrent login cannot be missed.
             await db.SaveChangesAsync(cancellation);
             await Accounts.RevokeUserCredentialsAsync(db, userId, cancellation);
+            if (disabled) await db.InstructorApiKeys.Where(key => key.InstructorId == userId).ExecuteDeleteAsync(cancellation);
         }
         await transaction.CommitAsync(cancellation);
         return Accounts.View(user);
@@ -127,6 +128,7 @@ internal sealed class AccountManagement(IDbContextFactory<ExamDbContext> factory
         await db.Users.Where(user => user.Id == userId)
             .ExecuteUpdateAsync(update => update.SetProperty(user => user.PasswordHash, passwordHash), cancellation);
         await Accounts.RevokeUserCredentialsAsync(db, userId, cancellation);
+        await db.InstructorApiKeys.Where(key => key.InstructorId == userId).ExecuteDeleteAsync(cancellation);
         AddAudit(db, null, userId, "recovery_used", now);
         await db.SaveChangesAsync(cancellation);
         await transaction.CommitAsync(cancellation);

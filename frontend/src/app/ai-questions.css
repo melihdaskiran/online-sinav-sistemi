@@ -1,0 +1,35 @@
+.ai-backdrop { position: fixed; inset: 0; z-index: 50; background: rgb(10 12 35 / 55%); }
+.ai-dialog {
+  position: fixed;
+  z-index: 51;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(38rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+}
+.ai-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .65rem; }
+.ai-dialog .muted { font-size: .86rem; }
+.ai-header .muted { margin-top: .35rem; }
+.ai-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px; margin: -4px; }
+.ai-key { background: var(--soft); padding: 1rem; border-radius: 12px; }
+.ai-key .form-grid, .ai-draft .form-grid { gap: .65rem; }
+.ai-key-ready { display: flex; align-items: center; gap: .4rem; color: var(--success); font-weight: 600; margin-right: auto; }
+.ai-key a { text-decoration: underline; text-underline-offset: 3px; }
+.ai-dialog .inline-alert { margin: 0; }
+.ai-review { min-height: 0; display: flex; flex-direction: column; gap: 1rem; }
+.ai-draft input[type=checkbox] { width: 1.1rem; height: 1.1rem; accent-color: var(--brand); }
+.ai-draft .option-field textarea { min-height: 3rem; field-sizing: content; }
+.ai-draft .option-field[data-correct=true] textarea:not(:focus) { border-color: var(--success); }
+.ai-footer { border-top: 1px solid var(--line); padding-top: .9rem; }
+.ai-footer .inline-alert { margin-bottom: .75rem; }
+.ai-footer .button-row { justify-content: space-between; }
+@media (max-width: 32rem) {
+  .ai-footer button, .question-workspace > .section-heading-row .button-row button { flex-grow: 1; }
+  .ai-key-ready { width: 100%; }
+}

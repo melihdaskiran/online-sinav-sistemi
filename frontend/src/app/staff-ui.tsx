@@ -19,13 +19,13 @@ export function searchText(value: string) {
   return value.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("ı", "i");
 }
 
-export function useRequest<T>(path: string) {
+export function useRequest<T>(path: string, headers?: HeadersInit) {
   const [state, setState] = useState<RequestState<T>>({});
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    api<T>(path, { signal: controller.signal })
+    api<T>(path, { signal: controller.signal, headers })
       .then((data) => {
         if (!controller.signal.aborted) setState({ data });
       })
@@ -33,7 +33,7 @@ export function useRequest<T>(path: string) {
         if (!controller.signal.aborted) setState({ error: errorMessage(error) });
       });
     return () => controller.abort();
-  }, [path, revision]);
+  }, [path, revision, headers]);
 
   return {
     ...state,

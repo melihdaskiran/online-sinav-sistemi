@@ -5,6 +5,12 @@ using Microsoft.EntityFrameworkCore.Design;
 
 namespace Exam.Api;
 
+internal sealed class InstructorApiKey
+{
+    public required string InstructorId { get; init; }
+    public required string ProtectedKey { get; set; }
+}
+
 internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : DbContext(options)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -20,6 +26,7 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         questions => SnapshotQuestionPool(questions));
 
     public DbSet<ExamUser> Users => Set<ExamUser>();
+    public DbSet<InstructorApiKey> InstructorApiKeys => Set<InstructorApiKey>();
     public DbSet<LoginSession> LoginSessions => Set<LoginSession>();
     public DbSet<PasswordRecovery> PasswordRecoveries => Set<PasswordRecovery>();
     public DbSet<AccountAuditEntry> AccountAuditEntries => Set<AccountAuditEntry>();
@@ -37,6 +44,14 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
             user.ToTable("users");
             user.HasIndex(item => item.Email).IsUnique();
             user.Property(item => item.Disabled).HasDefaultValue(false);
+        });
+
+        modelBuilder.Entity<InstructorApiKey>(key =>
+        {
+            key.ToTable("instructor_api_keys");
+            key.HasKey(item => item.InstructorId);
+            key.HasOne<ExamUser>().WithOne().HasForeignKey<InstructorApiKey>(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<LoginSession>(session =>

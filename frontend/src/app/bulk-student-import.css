@@ -1,0 +1,129 @@
+.bulk-student-dialog {
+  width: min(58rem, calc(100% - 2rem));
+}
+
+.bulk-student-paste textarea {
+  min-height: 3.125rem;
+  border-style: dashed;
+  resize: vertical;
+}
+
+.bulk-student-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.bulk-student-table-wrap {
+  max-height: min(38dvh, 26rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+}
+
+.bulk-student-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+
+.bulk-student-table th,
+.bulk-student-table td {
+  padding: .375rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.bulk-student-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--soft);
+  font-size: .82rem;
+}
+
+.bulk-student-table thead th:first-child,
+.bulk-student-table thead th:last-child {
+  width: 3.75rem;
+}
+
+.bulk-student-table tbody th {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-student-table tbody tr:last-child > * {
+  border-bottom: none;
+}
+
+.bulk-student-remove {
+  min-height: 44px;
+  width: 44px;
+  padding: .5rem;
+}
+
+.bulk-student-cell-label {
+  display: none;
+}
+
+.bulk-student-note {
+  font-size: .85rem;
+}
+
+.bulk-student-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 42rem) {
+  .bulk-student-table thead {
+    display: none;
+  }
+
+  .bulk-student-table tbody {
+    display: grid;
+  }
+
+  .bulk-student-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .5rem;
+    padding: .75rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .bulk-student-table tr:last-child {
+    border-bottom: none;
+  }
+
+  .bulk-student-table th,
+  .bulk-student-table td {
+    padding: 0;
+    border: none;
+  }
+
+  .bulk-student-table tbody th {
+    align-self: center;
+    text-align: left;
+  }
+
+  .bulk-student-table td:nth-child(5) {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .bulk-student-table td:nth-child(n+2):nth-child(-n+4) {
+    grid-column: 1 / -1;
+  }
+
+  .bulk-student-cell-label {
+    display: block;
+  }
+}
+
+@media print {
+  .bulk-student-dialog {
+    display: none !important;
+  }
+}

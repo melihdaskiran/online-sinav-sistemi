@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -181,6 +182,15 @@ app.Use(async (context, next) =>
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "ImportStudents" &&
+        context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+    {
+        size.MaxRequestBodySize = 512 * 1024;
+    }
+    await next();
+});
 
 app.MapHub<ExamLiveHub>("/api/live-exams", options =>
 {
@@ -235,6 +245,16 @@ administrator.MapGet("/users", (AccountManagement accounts, CancellationToken ca
     accounts.ListUsersAsync(cancellation));
 administrator.MapPost("/users", async (ClaimsPrincipal actor, CreateUserRequest request, AccountManagement accounts, CancellationToken cancellation) =>
     Results.Json(await accounts.CreateUserAsync(UserId(actor), request, cancellation), statusCode: 201));
+administrator.MapGet("/users/{userId}/instructor-links", (string userId, ClaimsPrincipal actor,
+    AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.GetInstructorLinksAsync(UserId(actor), LoginId(actor), userId, cancellation));
+administrator.MapPut("/users/{userId}/instructor-links/institutions", (string userId, ClaimsPrincipal actor,
+    SetInstructorInstitutionsRequest request, AccountManagement accounts, CancellationToken cancellation) =>
+    accounts.SetInstructorInstitutionsAsync(UserId(actor), LoginId(actor), userId, request, cancellation));
+administrator.MapPost("/users/students/bulk", async (ClaimsPrincipal actor, BulkStudentImportRequest request,
+    AccountManagement accounts, CancellationToken cancellation) =>
+    Results.Json(await accounts.ImportStudentsAsync(UserId(actor), LoginId(actor), request, cancellation), statusCode: 201))
+    .WithName("ImportStudents").RequireRateLimiting("credentials");
 administrator.MapPatch("/users/{userId}/status", (string userId, ClaimsPrincipal actor, SetUserStatusRequest request, AccountManagement accounts, CancellationToken cancellation) =>
     accounts.SetStatusAsync(UserId(actor), userId, request, cancellation));
 administrator.MapPost("/users/{userId}/password-recovery", (string userId, ClaimsPrincipal actor, AccountManagement accounts, CancellationToken cancellation) =>
@@ -307,7 +327,7 @@ api.MapPatch("/exams/{examId}/results-publication", (string examId, ClaimsPrinci
     return exam;
 }).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report", (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
-    service.GetReportAsync(UserId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
+    service.GetReportAsync(UserId(user), LoginId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report/summary", (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
     service.GetReportSummaryAsync(UserId(user), examId, cancellation)).RequireAuthorization(ExamRoles.Instructor);
 api.MapGet("/exams/{examId}/report.csv", async (string examId, ClaimsPrincipal user, ExamService service, CancellationToken cancellation) =>
@@ -369,7 +389,7 @@ sessions.MapPost("/heartbeat", async (string sessionId, ClaimsPrincipal user, Ex
 sessions.MapPatch("/review", async (string sessionId, ReviewRequest request, ClaimsPrincipal user, ExamService service,
     ExamLiveUpdates live, CancellationToken cancellation) =>
 {
-    if (await service.ReviewSessionAsync(UserId(user), sessionId, request, cancellation) is { } examId)
+    if (await service.ReviewSessionAsync(UserId(user), LoginId(user), sessionId, request, cancellation) is { } examId)
     {
         live.Publish(examId);
     }
@@ -409,6 +429,7 @@ static void AddQuestionProvider<T>(IServiceCollection services) where T : class 
         .RemoveAllLoggers();
 
 static string UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
+static string LoginId(ClaimsPrincipal user) => user.FindFirstValue("login_session") ?? throw new ApiError(401, "Giriş yapın.");
 
 static Task Error(HttpContext context, int status, string message, TimeSpan? retryAfter = null)
 {

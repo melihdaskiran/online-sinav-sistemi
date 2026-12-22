@@ -107,6 +107,7 @@ internal sealed class PostgresExamStore : IExamStore
         await LockScopedTransactionAsync(db, studentId, cancellation);
 
         var now = UtcNow();
+        await RequireScopedLoginAsync(db, scope, now, cancellation);
         var (state, sessionRecords) = await LoadScopedAsync(db, scope, cancellation);
         if (state.Sessions.Any(session => SessionExpiry.IsExpired(session, now)))
         {
@@ -128,12 +129,7 @@ internal sealed class PostgresExamStore : IExamStore
         await LockScopedTransactionAsync(db, studentId, cancellation);
 
         var now = UtcNow();
-        if (scope.LoginId is { } loginId && !await db.LoginSessions.AnyAsync(
-            session => session.Id == loginId && session.UserId == scope.ActorId && session.ExpiresAt > now,
-            cancellation))
-        {
-            throw new ApiError(401, "Oturum artık geçerli değil.");
-        }
+        await RequireScopedLoginAsync(db, scope, now, cancellation);
         var (state, sessionRecords) = await LoadScopedAsync(db, scope, cancellation);
         SessionExpiry.Complete(state, now);
         var result = change(state, now);
@@ -146,6 +142,17 @@ internal sealed class PostgresExamStore : IExamStore
     private static string? ScopedStudentId(ExamStoreScope scope) => scope.Kind is ExamStoreScope.Target.StudentExamList or ExamStoreScope.Target.StudentExam
         or ExamStoreScope.Target.StudentSession or ExamStoreScope.Target.StudentEvent or ExamStoreScope.Target.StudentResults
         ? scope.ActorId : null;
+
+    private static async Task RequireScopedLoginAsync(ExamDbContext db, ExamStoreScope scope, DateTimeOffset now,
+        CancellationToken cancellation)
+    {
+        if (scope.LoginId is { } loginId && !await db.LoginSessions.AnyAsync(
+            session => session.Id == loginId && session.UserId == scope.ActorId && session.ExpiresAt > now,
+            cancellation))
+        {
+            throw new ApiError(401, "Oturum artık geçerli değil.");
+        }
+    }
 
     private Task<IDisposable> EnterScopedAsync(string? studentId, CancellationToken cancellation) =>
         studentId is null ? transactionGate.EnterAsync(cancellation) : transactionGate.EnterStudentAsync(studentId, cancellation);

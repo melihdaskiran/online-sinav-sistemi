@@ -21,7 +21,8 @@ internal sealed class AttemptAnalysis(ExamDefinition exam)
         return new AttemptReport(
             session.Id, studentName, session.Status,
             session.CountsTowardGrade ? ExamService.CalculateResult(session, exam).Score : null,
-            riskScore, session.ReviewStatus, session.Events.ToArray(), SelectionSteps(session), factors);
+            riskScore, session.ReviewStatus, session.Events.ToArray(), SelectionSteps(session), factors,
+            session.ReviewOutcome, session.ReviewReason, session.ReviewedAt);
     }
 
     private SelectionStep[] SelectionSteps(ExamSession session)

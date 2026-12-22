@@ -50,8 +50,8 @@ internal sealed class ExamStoreScope
     public static ExamStoreScope ForStudentResults(string studentId) =>
         new(Target.StudentResults, studentId);
 
-    public static ExamStoreScope ForInstructorReport(string instructorId, string examId) =>
-        new(Target.InstructorReport, instructorId, examId);
+    public static ExamStoreScope ForInstructorReport(string instructorId, string examId, string loginId) =>
+        new(Target.InstructorReport, instructorId, examId, loginId);
 
     public static ExamStoreScope ForInstructorReportSummary(string instructorId, string examId) =>
         new(Target.InstructorReportSummary, instructorId, examId);

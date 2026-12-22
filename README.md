@@ -119,6 +119,10 @@ Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` 
 
 ### Hesap yönetimi ve parola kurtarma
 
+Yönetici **Kullanıcılar** ekranında eğitmenin **Bağlantıları görüntüle** düğmesinden grup üyelikleri veya sınav atamaları yoluyla ilişkili öğrencileri görür. Aynı pencereden eğitmenin kurum adlarını yönetebilir. Kurumlar kullanıcı bilgisi olarak saklanır.
+
+**Toplu öğrenci ekle** formuna Excel’den **Ad soyad**, **E-posta** ve **Parola** sırasıyla en fazla 100 öğrenci satırı yapıştırılabilir. Önizlemede satırlar düzenlenebilir. Geçersiz satır veya kayıtlı e-posta varsa bütün liste düzeltilmek üzere geri çevrilir.
+
 Yönetici panelinde diğer hesapları devre dışı bırakabilir ve yeniden etkinleştirebilirsiniz. Hesap kapatma, açık giriş oturumlarını ve önceki kurtarma kodunu iptal eder. Sınav kayıtları korunur. Yönetici kendi hesabını devre dışı bırakamaz.
 
 Parolasını unutan öğrenci veya eğitmen için **Kurtarma kodu** işlemini kullanın. Kodu yalnızca doğrulanmış hesap sahibine güvenli bir kanaldan iletin. Kod 15 dakika geçerlidir, tek kullanımlıktır ve veritabanında özeti saklanır. Yeni kod üretildiğinde önceki kod geçersiz olur. Hesap sahibi giriş ekranındaki **Parolayı kurtar** formuna e-posta, kod ve yeni parolasını girer. Kurtarma tamamlandığında hesabın açık oturumları kapatılır. Yönetici son 100 hesap işlemini **İşlem geçmişi** ekranında görebilir.
@@ -171,6 +175,8 @@ Eğitmen **Dersler ve konular** ekranından kendi derslerini ve her dersin konul
 4. Eğitmen raporu teslimler geldikçe inceleyebilir. Öğrenci teslim durumunu görür. Puan ve doğru sayısı genel kapanıştan sonra eğitmen sonuçları yayımladığında görünür.
 
 **Oturum inceleme** ekranında eğitmen öğrencileri oturum durumuna göre filtreleyebilir. **Teslim edildi** filtresi teslim edenleri, **Süre doldu** filtresi süre sonunda kapananları gösterir. Sınav sahibi, devam eden bir öğrenci oturumunu onay vererek iptal edebilir. İptal edilen oturum yeniden açılamaz ve puan istatistiklerine katılmaz. Katılım penceresi kapandığında tüm oturumlar iptal edilmiş olsa da sonuç yayını tamamlanabilir.
+
+Eğitmen incelemeyi tamamlarken **İşlem gerekmiyor**, **Teknik sorun** veya **Ek inceleme gerekli** sonucunu ve kısa bir gerekçe kaydeder. İnceleme sonucu filtrelenebilir, düzenlenebilir veya yeniden açılabilir. Gerekçe yalnızca sınav sahibinin oturum inceleme ekranında görünür. İnceleme kararı sınav puanını değiştirmez.
 
 Önceki sürümde atama ve takvim olmadan yayımlanmış sınavların şema geçişinde yayın durumu taslağa alınır. Soru, cevap ve oturum kayıtları korunur. Önceden oluşturulmuş oturumu bulunan öğrenci, kendi kaydına erişebilir. Eski oturumların tümü kapandığında eğitmen sonuçlarını yeniden yayımlayabilir.
 

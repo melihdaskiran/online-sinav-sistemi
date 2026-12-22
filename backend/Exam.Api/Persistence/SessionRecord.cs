@@ -10,6 +10,9 @@ internal sealed class SessionRecord
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset QuestionOpenedAt { get; set; }
     public string ReviewStatus { get; set; } = "pending";
+    public string? ReviewOutcome { get; set; }
+    public string? ReviewReason { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
     public string? DraftQuestionId { get; private set; }
     public int? DraftOptionIndex { get; private set; }
     public int? DraftVersion { get; private set; }
@@ -42,6 +45,9 @@ internal sealed class SessionRecord
             CompletedAt = CompletedAt,
             QuestionOpenedAt = QuestionOpenedAt,
             ReviewStatus = ReviewStatus,
+            ReviewOutcome = ReviewOutcome,
+            ReviewReason = ReviewReason,
+            ReviewedAt = ReviewedAt,
             AnswerDraft = DraftQuestionId is { } questionId && DraftOptionIndex is { } optionIndex && DraftVersion is { } version
                 ? new AnswerDraft(questionId, optionIndex, version)
                 : null,
@@ -57,6 +63,9 @@ internal sealed class SessionRecord
         CompletedAt = session.CompletedAt?.ToUniversalTime();
         QuestionOpenedAt = session.QuestionOpenedAt.ToUniversalTime();
         ReviewStatus = session.ReviewStatus;
+        ReviewOutcome = session.ReviewOutcome;
+        ReviewReason = session.ReviewReason;
+        ReviewedAt = session.ReviewedAt?.ToUniversalTime();
         DraftQuestionId = session.AnswerDraft?.QuestionId;
         DraftOptionIndex = session.AnswerDraft?.OptionIndex;
         DraftVersion = session.AnswerDraft?.Version;

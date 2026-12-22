@@ -27,6 +27,7 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
         questions => SnapshotQuestionPool(questions));
 
     public DbSet<ExamUser> Users => Set<ExamUser>();
+    public DbSet<InstructorAffiliation> InstructorAffiliations => Set<InstructorAffiliation>();
     public DbSet<InstructorApiKey> InstructorApiKeys => Set<InstructorApiKey>();
     public DbSet<LoginSession> LoginSessions => Set<LoginSession>();
     public DbSet<PasswordRecovery> PasswordRecoveries => Set<PasswordRecovery>();
@@ -45,6 +46,15 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
             user.ToTable("users");
             user.HasIndex(item => item.Email).IsUnique();
             user.Property(item => item.Disabled).HasDefaultValue(false);
+        });
+
+        modelBuilder.Entity<InstructorAffiliation>(affiliation =>
+        {
+            affiliation.ToTable("instructor_affiliations");
+            affiliation.HasKey(item => new { item.InstructorId, item.Institution });
+            affiliation.Property(item => item.Institution).HasMaxLength(160);
+            affiliation.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<InstructorApiKey>(key =>
@@ -175,6 +185,8 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
                     """);
             });
             session.HasIndex(item => new { item.ExamId, item.StudentId }).IsUnique();
+            session.Property(item => item.ReviewOutcome).HasMaxLength(16);
+            session.Property(item => item.ReviewReason).HasMaxLength(1000);
             session.HasOne<ExamDefinition>().WithMany().HasForeignKey(item => item.ExamId)
                 .OnDelete(DeleteBehavior.Restrict);
             session.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)

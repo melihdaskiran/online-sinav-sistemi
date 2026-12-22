@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { History, KeyRound, Search, ShieldCheck, UserRoundCheck, UserRoundMinus, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { Building2, History, KeyRound, Search, ShieldCheck, UserRoundCheck, UserRoundMinus, UserRoundPlus, type LucideIcon } from "lucide-react";
 import { api, errorMessage } from "./api";
+import { BulkStudentImport } from "./bulk-student-import";
+import { InstructorDirectory } from "./instructor-directory";
 import { formatDate, MutationFeedback, Panel, RequestFeedback, searchText, useRequest, type FormState } from "./staff-ui";
 
 const roleLabels = { admin: "Yönetici", instructor: "Eğitmen", student: "Öğrenci" };
@@ -24,6 +26,7 @@ const auditLabels: Record<string, string> = {
   account_enabled: "Hesap yeniden etkinleştirildi",
   recovery_issued: "Kurtarma kodu oluşturuldu",
   recovery_used: "Kurtarma kodu kullanıldı",
+  instructor_institutions_updated: "Eğitmenin kurumları güncellendi",
 };
 
 const auditIcons: Record<string, LucideIcon> = {
@@ -32,6 +35,7 @@ const auditIcons: Record<string, LucideIcon> = {
   account_enabled: UserRoundCheck,
   recovery_issued: KeyRound,
   recovery_used: ShieldCheck,
+  instructor_institutions_updated: Building2,
 };
 
 type AuditEntry = { id: string; action: string; at: string; actorName: string | null; targetName: string | null };
@@ -165,7 +169,10 @@ function Users({ currentUserId }: { currentUserId: string }) {
       </header>
 
       <div className="admin-layout">
-        <CreateUser onCreated={() => { clearFilters(); setStatus({}); users.reload(); }} />
+        <div className="form-grid">
+          <CreateUser onCreated={() => { clearFilters(); setStatus({}); users.reload(); }} />
+          <BulkStudentImport onImported={() => { clearFilters(); setStatus({}); users.reload(); }} />
+        </div>
         <section className="content-panel admin-directory" aria-labelledby="accounts-title">
           <header className="panel-title">
             <h2 id="accounts-title" ref={usersHeading} tabIndex={-1}>Hesap listesi</h2>
@@ -191,7 +198,7 @@ function Users({ currentUserId }: { currentUserId: string }) {
                 const StatusIcon = user.disabled ? UserRoundCheck : UserRoundMinus;
                 const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr");
                 return (
-                  <li key={user.id}>
+                  <li key={user.id} data-instructor={user.role === "instructor" ? "" : undefined}>
                     <span className="admin-avatar" data-role={user.role} aria-hidden="true">{initials}</span>
                     <div className="admin-person">
                       <div><strong>{user.name}</strong><span>{roleLabels[user.role]}</span></div>
@@ -200,6 +207,7 @@ function Users({ currentUserId }: { currentUserId: string }) {
                     <span className={`status-pill${user.disabled ? "" : " status-open"}`}>{user.disabled ? "Devre dışı" : "Etkin"}</span>
                     {user.id === currentUserId ? <span className="muted admin-current">Bu hesap</span> : (
                       <div className="admin-actions">
+                        {user.role === "instructor" && <InstructorDirectory instructor={user} />}
                         {!user.disabled && (
                           <button type="button" className="button button-secondary" disabled={status.pending}
                             onClick={(event) => chooseAction(user, "recovery", event.currentTarget)}

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Exam.Api;
 
-internal sealed class AccountManagement(IDbContextFactory<ExamDbContext> factory, TimeProvider clock, ExamTransactionGate transactionGate)
+internal sealed partial class AccountManagement(IDbContextFactory<ExamDbContext> factory, TimeProvider clock, ExamTransactionGate transactionGate)
 {
     public async Task<UserView[]> ListUsersAsync(CancellationToken cancellation)
     {
@@ -14,6 +14,116 @@ internal sealed class AccountManagement(IDbContextFactory<ExamDbContext> factory
             .OrderBy(user => user.Name).ThenBy(user => user.Email)
             .Select(user => new UserView(user.Id, user.Email, user.Name, user.Role, user.Disabled))
             .ToArrayAsync(cancellation);
+    }
+
+    public async Task<InstructorLinksView> GetInstructorLinksAsync(
+        string actorId, string loginId, string userId, CancellationToken cancellation)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellation);
+        await RequireAdminSessionAsync(db, actorId, loginId, cancellation);
+        await RequireInstructorTargetAsync(db, userId, cancellation);
+
+        var institutions = await InstructorInstitutions(db, userId)
+            .Select(affiliation => affiliation.Institution).ToArrayAsync(cancellation);
+        return await InstructorLinksAsync(db, userId, institutions.Order(StringComparer.Ordinal).ToArray(), cancellation);
+    }
+
+    public async Task<InstructorLinksView> SetInstructorInstitutionsAsync(
+        string actorId, string loginId, string userId, SetInstructorInstitutionsRequest request,
+        CancellationToken cancellation)
+    {
+        var institutions = ValidateInstitutions(request.Institutions);
+        var expected = ValidateInstitutions(request.ExpectedInstitutions);
+
+        await using var db = await factory.CreateDbContextAsync(cancellation);
+        using var lease = await transactionGate.EnterAsync(cancellation);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
+        await db.Database.ExecuteSqlRawAsync(PostgresExamStore.TransactionLock, cancellation);
+        await RequireAdminSessionAsync(db, actorId, loginId, cancellation);
+        await RequireInstructorTargetAsync(db, userId, cancellation);
+        var affiliations = await InstructorInstitutions(db, userId).ToArrayAsync(cancellation);
+        var current = affiliations.Select(affiliation => affiliation.Institution).Order(StringComparer.Ordinal).ToArray();
+        if (!current.SequenceEqual(institutions, StringComparer.Ordinal))
+        {
+            if (!current.SequenceEqual(expected, StringComparer.Ordinal))
+            {
+                throw new ApiError(409, "Kurum listesi değişti. Güncel listeyi açıp tekrar deneyin.");
+            }
+
+            var requested = institutions.ToHashSet(StringComparer.Ordinal);
+            var existing = current.ToHashSet(StringComparer.Ordinal);
+            db.InstructorAffiliations.RemoveRange(affiliations.Where(affiliation => !requested.Contains(affiliation.Institution)));
+            db.InstructorAffiliations.AddRange(institutions.Where(institution => !existing.Contains(institution))
+                .Select(institution => new InstructorAffiliation(userId, institution)));
+            AddAudit(db, actorId, userId, "instructor_institutions_updated", clock.GetUtcNow());
+            await db.SaveChangesAsync(cancellation);
+        }
+
+        var result = await InstructorLinksAsync(db, userId, institutions, cancellation);
+        await transaction.CommitAsync(cancellation);
+        return result;
+    }
+
+    private static IQueryable<InstructorAffiliation> InstructorInstitutions(ExamDbContext db, string instructorId) =>
+        db.InstructorAffiliations.Where(affiliation => affiliation.InstructorId == instructorId);
+
+    private static async Task<InstructorLinksView> InstructorLinksAsync(
+        ExamDbContext db, string instructorId, string[] institutions, CancellationToken cancellation)
+    {
+        var groupedStudents = db.StudentGroups.Where(group => group.InstructorId == instructorId)
+            .SelectMany(group => group.Members).Select(member => member.StudentId);
+        var assignedStudents = db.Exams.Where(exam => exam.InstructorId == instructorId)
+            .SelectMany(exam => exam.Assignments).Select(assignment => assignment.StudentId);
+
+        var students = await (from student in db.Users.AsNoTracking()
+                              where student.Role == ExamRoles.Student
+                              let viaGroup = groupedStudents.Contains(student.Id)
+                              let viaExam = assignedStudents.Contains(student.Id)
+                              where viaGroup || viaExam
+                              orderby student.Name, student.Email
+                              select new InstructorStudentLink(
+                                  student.Id, student.Name, student.Email, student.Disabled, viaGroup, viaExam))
+            .ToArrayAsync(cancellation);
+        return new InstructorLinksView(institutions, students);
+    }
+
+    private async Task RequireAdminSessionAsync(
+        ExamDbContext db, string actorId, string loginId, CancellationToken cancellation)
+    {
+        await RequireActiveAdminAsync(db, actorId, cancellation);
+        var now = clock.GetUtcNow();
+        if (!await db.LoginSessions.AnyAsync(
+                login => login.Id == loginId && login.UserId == actorId && login.ExpiresAt > now, cancellation))
+        {
+            throw new ApiError(401, "Oturum artık geçerli değil.");
+        }
+    }
+
+    private static async Task RequireInstructorTargetAsync(ExamDbContext db, string id, CancellationToken cancellation)
+    {
+        if (!await db.Users.AnyAsync(user => user.Id == id && user.Role == ExamRoles.Instructor, cancellation))
+        {
+            throw new ApiError(404, "Eğitmen bulunamadı.");
+        }
+    }
+
+    private static string[] ValidateInstitutions(string?[]? values)
+    {
+        if (values is null or { Length: > 20 }) throw new ApiError(400, "En fazla 20 kurum girin.");
+
+        var institutions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in values)
+        {
+            if (value?.Trim() is not { Length: >= 2 and <= 160 } name || name.Any(char.IsControl))
+            {
+                throw new ApiError(400, "Her kurum adı 2–160 karakter içermelidir.");
+            }
+            if (!institutions.Add(name))
+            {
+                throw new ApiError(400, "Aynı kurum adını bir kez girin.");
+            }
+        }
+        return institutions.Order(StringComparer.Ordinal).ToArray();
     }
 
     public async Task<UserView> CreateUserAsync(string actorId, CreateUserRequest request, CancellationToken cancellation)

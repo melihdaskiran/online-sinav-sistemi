@@ -78,6 +78,9 @@ internal sealed class ExamSession
     public List<StudentAnswer> Answers { get; init; } = [];
     public List<SecurityEvent> Events { get; init; } = [];
     public string ReviewStatus { get; set; } = "pending";
+    public string? ReviewOutcome { get; set; }
+    public string? ReviewReason { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
 }
 
 internal sealed record AnswerDraft(string QuestionId, int OptionIndex, int Version);
@@ -197,7 +200,10 @@ internal sealed record AttemptReport(
     string ReviewStatus,
     SecurityEvent[] Events,
     SelectionStep[] SelectionSteps,
-    RiskFactor[] RiskFactors);
+    RiskFactor[] RiskFactors,
+    string? ReviewOutcome,
+    string? ReviewReason,
+    DateTimeOffset? ReviewedAt);
 
 internal sealed record LoginRequest(string? Email, string? Password);
 internal sealed record CreateQuestionRequest(
@@ -210,7 +216,8 @@ internal sealed record PublicationRequest(bool? Published);
 internal sealed record SaveAnswerDraftRequest(string? QuestionId, int? OptionIndex, int? ExpectedVersion);
 internal sealed record SaveAnswerRequest(string? QuestionId, int? OptionIndex, string? RequestId, int? ExpectedVersion = null);
 internal sealed record RecordEventRequest(string? EventId, string? Type);
-internal sealed record ReviewRequest(string? Status);
+internal sealed record ReviewRequest(string? Status, string? Outcome = null, string? Reason = null,
+    string? ExpectedStatus = null, DateTimeOffset? ExpectedReviewedAt = null);
 
 internal sealed record CreateUserRequest(string? Email, string? Name, string? Role, string? Password);
 internal sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);

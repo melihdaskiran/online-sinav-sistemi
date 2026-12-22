@@ -450,11 +450,18 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   const review = page.getByRole("combobox", { name: "İnceleme durumu", exact: true });
   await review.selectOption("pending");
   await attemptList.getByRole("button", { name: /İncelemeyi tamamla/ }).press("Enter");
+  const decision = page.getByRole("dialog", { name: "İnceleme sonucu" });
+  await decision.getByRole("combobox", { name: "Karar" }).selectOption("follow_up");
+  await decision.getByRole("textbox", { name: "Gerekçe" }).fill("Sekme olayının bağlamı kontrol edilecek.");
+  await decision.getByRole("button", { name: "Kararı kaydet" }).click();
   await expect(page.getByText("İnceleme tamamlandı.", { exact: true })).toBeVisible();
   await expect(page.getByText("Filtrelere uyan oturum bulunamadı.")).toBeVisible();
   await expect(attemptList).toHaveCount(0);
   await expect(page.getByText("1 oturumdan 0 eşleşme · 0 gösteriliyor", { exact: true })).toBeFocused();
+  await review.selectOption("follow_up");
+  await expect(attemptList.getByText("Sekme olayının bağlamı kontrol edilecek.", { exact: true })).toBeVisible();
   await review.selectOption("reviewed");
+  page.once("dialog", dialog => dialog.accept());
   await attemptList.getByRole("button", { name: /Yeniden aç/ }).press("Enter");
   await expect(page.getByText("İnceleme yeniden açıldı.", { exact: true })).toBeVisible();
   await review.selectOption("pending");

@@ -381,24 +381,51 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
     }
 
     public Task<string?> ReviewSessionAsync(
-        string instructorId, string sessionId, ReviewRequest request, CancellationToken cancellation)
+        string instructorId, string loginId, string sessionId, ReviewRequest request, CancellationToken cancellation)
     {
         var status = request.Status;
         if (status is not ("pending" or "reviewed"))
         {
             throw Invalid("Geçerli bir inceleme durumu gerekir.");
         }
+        if (request.ExpectedStatus is not (null or "pending" or "reviewed") ||
+            (request.ExpectedStatus is null or "pending") && request.ExpectedReviewedAt.HasValue)
+        {
+            throw Invalid("Geçerli bir önceki inceleme durumu gerekir.");
+        }
 
-        return store.WriteScopedAsync<string?>((state, _) =>
+        var outcome = request.Outcome;
+        var reason = request.Reason?.Trim();
+        var hasDecision = outcome is not null || reason is not null;
+        if (hasDecision && (status != "reviewed" || outcome is not ("no_action" or "technical_issue" or "follow_up")))
+        {
+            throw Invalid("Geçerli bir inceleme sonucu seçin.");
+        }
+        if (hasDecision && (reason is not { Length: >= 3 and <= 1000 } ||
+            reason.Any(character => char.IsControl(character) && character is not ('\r' or '\n' or '\t'))))
+        {
+            throw Invalid("Gerekçe 3–1000 karakter olmalıdır.");
+        }
+
+        return store.WriteScopedAsync<string?>((state, now) =>
         {
             var session = FindInstructorSession(state, instructorId, sessionId);
-            if (session.ReviewStatus == status)
+            if (session.ReviewStatus == status &&
+                (!hasDecision || (session.ReviewOutcome == outcome && session.ReviewReason == reason)))
             {
                 return null;
             }
+            if (request.ExpectedStatus is { } expected &&
+                (session.ReviewStatus != expected || session.ReviewedAt != request.ExpectedReviewedAt))
+            {
+                throw Conflict("İnceleme başka bir ekranda değişti. Güncel kararı açıp tekrar deneyin.");
+            }
             session.ReviewStatus = status;
+            session.ReviewOutcome = outcome;
+            session.ReviewReason = reason;
+            session.ReviewedAt = status == "reviewed" ? now : null;
             return session.ExamId;
-        }, ExamStoreScope.ForInstructorSession(instructorId, sessionId), cancellation);
+        }, ExamStoreScope.ForInstructorSession(instructorId, sessionId, loginId), cancellation);
     }
 
     public async Task<string?> CancelSessionAsync(
@@ -443,12 +470,12 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
     }, ExamStoreScope.ForStudentResults(studentId), cancellation);
 
     public Task<ExamReportView> GetReportAsync(
-        string instructorId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
+        string instructorId, string loginId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
     {
         var exam = FindOwnedExam(state, instructorId, examId);
         var sessions = state.Sessions.Where(session => session.ExamId == examId).ToArray();
         return ExamStatistics.Create(exam, sessions, state.Users);
-    }, ExamStoreScope.ForInstructorReport(instructorId, examId), cancellation);
+    }, ExamStoreScope.ForInstructorReport(instructorId, examId, loginId), cancellation);
 
     public Task<ExamReportSummaryView> GetReportSummaryAsync(
         string instructorId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>

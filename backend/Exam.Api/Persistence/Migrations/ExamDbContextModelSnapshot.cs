@@ -260,6 +260,20 @@ namespace Exam.Api.Persistence.Migrations
                     b.ToTable("users", (string)null);
                 });
 
+            modelBuilder.Entity("Exam.Api.InstructorAffiliation", b =>
+                {
+                    b.Property<string>("InstructorId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Institution")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.HasKey("InstructorId", "Institution");
+
+                    b.ToTable("instructor_affiliations", (string)null);
+                });
+
             modelBuilder.Entity("Exam.Api.InstructorApiKey", b =>
                 {
                     b.Property<string>("InstructorId")
@@ -417,9 +431,20 @@ namespace Exam.Api.Persistence.Migrations
                     b.Property<DateTimeOffset>("QuestionOpenedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ReviewOutcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("ReviewReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<string>("ReviewStatus")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -561,6 +586,15 @@ namespace Exam.Api.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("InstructorId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Exam.Api.InstructorAffiliation", b =>
+                {
+                    b.HasOne("Exam.Api.ExamUser", null)
+                        .WithMany()
+                        .HasForeignKey("InstructorId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

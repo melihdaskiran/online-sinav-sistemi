@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
+import { expect, test as base, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
 const headers = { "X-Exam-Request": "1" };
 
-type Account = { email: string; password: string; name: string };
+type Account = { id: string; email: string; password: string; name: string };
 type Session = { id: string; status: string; currentQuestion: unknown; result: unknown };
 
 async function read<T>(response: Pick<APIResponse, "status" | "url" | "json">, status = 200): Promise<T> {
@@ -16,27 +16,37 @@ async function login(context: APIRequestContext, { email, password }: { email: s
   expect(response.status()).toBe(200);
 }
 
+const test = base.extend<{}, { adminApi: APIRequestContext }>({
+  adminApi: [async ({ playwright }, use, worker) => {
+    const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
+    const password = process.env.TEST_ADMIN_PASSWORD ?? process.env.SMOKE_ADMIN_PASSWORD;
+    if (!email || !password) throw new Error("Yalıtılmış veritabanı için test yönetici hesabı gerekiyor.");
+
+    const admin = await playwright.request.newContext({ baseURL: worker.project.use.baseURL });
+    try {
+      await login(admin, { email, password });
+      await use(admin);
+    } finally {
+      await admin.dispose();
+    }
+  }, { scope: "worker" }],
+});
+
 async function loginPage(page: Page, account: Account) {
   await login(page.request, account);
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Panel menüsü" })).toBeVisible();
 }
 
-async function prepareExam(request: APIRequest, baseURL: string | undefined) {
-  const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
-  const password = process.env.TEST_ADMIN_PASSWORD ?? process.env.SMOKE_ADMIN_PASSWORD;
-  if (!email || !password) throw new Error("Yalıtılmış veritabanı için test yönetici hesabı gerekiyor.");
-
+async function prepareExam(request: APIRequest, admin: APIRequestContext, baseURL: string | undefined) {
   const id = randomUUID().slice(0, 8);
-  const admin = await request.newContext({ baseURL });
   const author = await request.newContext({ baseURL });
   try {
-    await login(admin, { email, password });
     async function createAccount(role: "student" | "instructor", label: string): Promise<Account> {
       const account = { email: randomUUID() + "@exam-test.invalid", password: randomUUID(), name: label + " " + id };
       const response = await admin.post("/api/users", { headers, data: { ...account, role } });
-      expect(response.status()).toBe(201);
-      return account;
+      const created = await read<{ id: string }>(response, 201);
+      return { ...account, id: created.id };
     }
 
     const instructor = await createAccount("instructor", "Sınav sahibi");
@@ -64,7 +74,6 @@ async function prepareExam(request: APIRequest, baseURL: string | undefined) {
     return { ...exam, title, prompt, instructor, otherInstructor, student, finishedStudent };
   } finally {
     await author.dispose();
-    await admin.dispose();
   }
 }
 
@@ -72,8 +81,8 @@ function isFullscreen(page: Page) {
   return page.evaluate(() => document.fullscreenElement === document.documentElement);
 }
 
-test("Sınavı başlatmak tam ekranı ister ve başarısız başlangıçta geri çıkar", async ({ page, playwright, baseURL }) => {
-  const exam = await prepareExam(playwright.request, baseURL);
+test("Sınavı başlatmak tam ekranı ister ve başarısız başlangıçta geri çıkar", async ({ page, playwright, adminApi, baseURL }) => {
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
   await loginPage(page, exam.student);
 
   const endpoint = "**/api/exams/" + exam.id + "/sessions";
@@ -121,9 +130,9 @@ test("Sınavı başlatmak tam ekranı ister ve başarısız başlangıçta geri 
 });
 
 test("Eğitmen tamamlanan oturumları filtreler ve kendi aktif oturumunu iptal eder", async ({
-  page, browser, playwright, baseURL,
+  page, browser, playwright, adminApi, baseURL,
 }) => {
-  const exam = await prepareExam(playwright.request, baseURL);
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
   const finisher = await playwright.request.newContext({ baseURL });
   const outsider = await playwright.request.newContext({ baseURL });
   const teacher = await browser.newPage({ baseURL });
@@ -184,8 +193,8 @@ test("Eğitmen tamamlanan oturumları filtreler ve kendi aktif oturumunu iptal e
   }
 });
 
-test("Eşzamanlı teslim ve iptalde yalnızca ilk işlem oturumun sonucunu belirler", async ({ playwright, baseURL }) => {
-  const exam = await prepareExam(playwright.request, baseURL);
+test("Eşzamanlı teslim ve iptalde yalnızca ilk işlem oturumun sonucunu belirler", async ({ playwright, adminApi, baseURL }) => {
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
   const instructor = await playwright.request.newContext({ baseURL });
   const student = await playwright.request.newContext({ baseURL });
   try {
@@ -209,4 +218,209 @@ test("Eşzamanlı teslim ve iptalde yalnızca ilk işlem oturumun sonucunu belir
     await student.dispose();
     await instructor.dispose();
   }
+});
+
+test("İnceleme kararı gerekçesiyle kaydedilir ve sınav sahibine özel kalır", async ({ playwright, adminApi, baseURL }) => {
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
+  const instructor = await playwright.request.newContext({ baseURL });
+  const outsider = await playwright.request.newContext({ baseURL });
+  const student = await playwright.request.newContext({ baseURL });
+
+  try {
+    await Promise.all([
+      login(instructor, exam.instructor), login(outsider, exam.otherInstructor), login(student, exam.student),
+    ]);
+    const started = await read<Session>(await student.post("/api/exams/" + exam.id + "/sessions", { headers }));
+    const sessionPath = "/api/sessions/" + started.id;
+    const reviewPath = sessionPath + "/review";
+    const reportPath = "/api/exams/" + exam.id + "/report";
+    expect((await student.post(sessionPath + "/events", {
+      headers, data: { type: "tab_hidden", eventId: randomUUID() },
+    })).status()).toBe(204);
+    await read<Session>(await student.post(sessionPath + "/submit", { headers }));
+
+    async function getAttempt() {
+      const report = await read<{ attempts: Record<string, unknown>[] }>(await instructor.get(reportPath));
+      expect(report.attempts).toHaveLength(1);
+      return report.attempts[0];
+    }
+    const original = await getAttempt();
+    const reason = "Sentetik inceleme gerekçesi " + randomUUID();
+    const decision = { status: "reviewed", outcome: "follow_up", reason: `  ${reason}  ` };
+    expect((await student.patch(reviewPath, { headers, data: decision })).status()).toBe(403);
+    expect((await outsider.patch(reviewPath, { headers, data: decision })).status()).toBe(404);
+    expect((await outsider.get(reportPath)).status()).toBe(404);
+
+    const invalidRequests = [
+      { ...decision, status: "pending" },
+      { ...decision, outcome: "unknown" },
+      { ...decision, reason: "   " },
+      { ...decision, reason: "x".repeat(1001) },
+      { status: "reviewed", outcome: "follow_up" },
+      { status: "reviewed", reason },
+    ];
+    for (const data of invalidRequests) {
+      expect((await instructor.patch(reviewPath, { headers, data })).status()).toBe(400);
+    }
+    expect(await getAttempt()).toEqual(original);
+
+    expect((await instructor.patch(reviewPath, { headers, data: decision })).status()).toBe(204);
+    const recorded = await getAttempt();
+    expect(recorded).toMatchObject({
+      reviewStatus: "reviewed", reviewOutcome: "follow_up", reviewReason: reason,
+      status: original.status, score: original.score, riskScore: 5,
+    });
+    expect(recorded.reviewedAt).toEqual(expect.any(String));
+    expect((await instructor.patch(reviewPath, { headers, data: { status: "reviewed" } })).status()).toBe(204);
+    expect(await getAttempt()).toEqual(recorded);
+    expect((await instructor.patch(reviewPath, {
+      headers, data: { status: "pending", expectedStatus: "pending" },
+    })).status()).toBe(409);
+    expect(await getAttempt()).toEqual(recorded);
+
+    expect((await instructor.patch(reviewPath, {
+      headers, data: { status: "reviewed", outcome: "technical_issue", reason },
+    })).status()).toBe(204);
+    expect(await getAttempt()).toMatchObject({ reviewStatus: "reviewed", reviewOutcome: "technical_issue", reviewReason: reason });
+
+    const publicViews = await Promise.all([
+      instructor.get(reportPath + "/summary"),
+      instructor.get(reportPath + ".csv"),
+      student.get(sessionPath),
+      student.get("/api/results"),
+    ]);
+    for (const response of publicViews) {
+      expect(response.status(), new URL(response.url()).pathname).toBe(200);
+      const contents = await response.text();
+      expect(contents).not.toContain(reason);
+      expect(contents).not.toMatch(/reviewOutcome|reviewReason|reviewedAt/);
+    }
+
+    expect((await instructor.patch(reviewPath, { headers, data: { status: "pending" } })).status()).toBe(204);
+    expect(await getAttempt()).toMatchObject({
+      reviewStatus: "pending", reviewOutcome: null, reviewReason: null, reviewedAt: null,
+    });
+  } finally {
+    await Promise.all([instructor.dispose(), outsider.dispose(), student.dispose()]);
+  }
+});
+
+test("Yönetici eğitmen bağlantılarını görür ve kurumları sürüm denetimiyle günceller", async ({ page, playwright, adminApi, baseURL }) => {
+  type InstructorLinks = {
+    students: (Pick<Account, "id" | "name" | "email"> & { disabled: boolean; viaGroup: boolean; viaExam: boolean })[];
+    institutions: string[];
+  };
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
+  const outsider = await playwright.request.newContext({ baseURL });
+  const userPath = "/api/users/" + exam.instructor.id;
+  const linksPath = userPath + "/instructor-links";
+  const institutionsPath = linksPath + "/institutions";
+  try {
+    await login(outsider, exam.otherInstructor);
+    const links = await read<InstructorLinks>(await adminApi.get(linksPath));
+    expect(links.institutions).toEqual([]);
+    expect(links.students).toHaveLength(2);
+    expect(links.students).toEqual(expect.arrayContaining(
+      [exam.student, exam.finishedStudent].map(({ id, name, email }) => ({
+        id, name, email, disabled: false, viaGroup: false, viaExam: true,
+      })),
+    ));
+    expect((await adminApi.get("/api/users/" + exam.student.id + "/instructor-links")).status()).toBe(404);
+
+    const institutions = ["Sentetik eğitim kurumu " + randomUUID()];
+    const update = { headers, data: { institutions, expectedInstitutions: links.institutions } };
+    expect((await outsider.get(linksPath)).status()).toBe(403);
+    expect((await outsider.put(institutionsPath, update)).status()).toBe(403);
+
+    expect(await read<InstructorLinks>(await adminApi.put(institutionsPath, update))).toMatchObject({ institutions });
+    expect(await read<InstructorLinks>(await adminApi.get(linksPath))).toMatchObject({ institutions });
+    await page.context().addCookies((await adminApi.storageState()).cookies);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Bağlantıları görüntüle · " + exam.instructor.name, exact: true }).click();
+    const directory = page.getByRole("dialog", { name: "Eğitmen bağlantıları" });
+    await expect(directory.getByText(institutions[0], { exact: true })).toBeVisible();
+    await expect(directory.getByText(exam.student.name, { exact: true })).toBeVisible();
+    await expect(directory.getByText(exam.finishedStudent.name, { exact: true })).toBeVisible();
+
+    const stale = { headers, data: { institutions: ["Eski sekmeden gelen değer"], expectedInstitutions: [] } };
+    expect((await adminApi.put(institutionsPath, stale)).status()).toBe(409);
+    expect(await read<InstructorLinks>(await adminApi.get(linksPath))).toMatchObject({ institutions });
+  } finally {
+    await outsider.dispose();
+  }
+});
+
+test("Toplu öğrenci ekleme yöneticiye özeldir ve hatalı grubu kısmen kaydetmez", async ({ playwright, adminApi, baseURL }) => {
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
+  const instructor = await playwright.request.newContext({ baseURL });
+  const endpoint = "/api/users/students/bulk";
+  const first = { name: "Toplu test öğrencisi", email: randomUUID() + "@exam-test.invalid", password: randomUUID() };
+  const second = { ...first, name: "İkinci toplu test öğrencisi", email: randomUUID() + "@exam-test.invalid", password: randomUUID() };
+  const valid = { headers, data: { students: [first, second] } };
+  try {
+    await login(instructor, exam.instructor);
+    expect((await instructor.post(endpoint, valid)).status()).toBe(403);
+
+    const invalid = { headers, data: { students: [first, { ...second, password: "kısa" }] } };
+    expect((await adminApi.post(endpoint, invalid)).status()).toBe(400);
+    const largeInvalid = Array.from({ length: 100 }, (_, index) => ({
+      name: "Ö".repeat(120),
+      email: `bulk-size-${index}-${randomUUID()}@exam-test.invalid`,
+      password: index === 99 ? "" : "Ş".repeat(256),
+    }));
+    const validation = await adminApi.post(endpoint, { headers, data: { students: largeInvalid } });
+    expect(validation.status()).toBe(400);
+    expect(await validation.json()).toMatchObject({ message: expect.stringContaining("100. satır") });
+    const duplicate = { headers, data: { students: [second, { ...first, email: exam.student.email }] } };
+    expect((await adminApi.post(endpoint, duplicate)).status()).toBe(409);
+
+    type User = Pick<Account, "email" | "name"> & { role: string };
+    async function listedStudents() {
+      const users = await read<User[]>(await adminApi.get("/api/users"));
+      return users.filter(user => user.email === first.email || user.email === second.email);
+    }
+    expect(await listedStudents()).toEqual([]);
+
+    const created = await read<{ createdCount: number }>(await adminApi.post(endpoint, valid), 201);
+    expect(created).toEqual({ createdCount: 2 });
+    const stored = await listedStudents();
+    expect(stored).toHaveLength(2);
+    expect(stored).toEqual(expect.arrayContaining([first, second].map(({ name, email }) =>
+      expect.objectContaining({ name, email, role: "student" }))));
+    expect(JSON.stringify(stored)).not.toContain(first.password);
+    expect(JSON.stringify(stored)).not.toContain(second.password);
+  } finally {
+    await instructor.dispose();
+  }
+});
+
+test("Yönetici Excel satırlarını maskeli tabloda düzenler ve kaydeder", async ({ page, adminApi }) => {
+  const id = randomUUID().slice(0, 8);
+  const firstEmail = `excel-${id}-1@exam-test.invalid`;
+  const secondEmail = `excel-${id}-2@exam-test.invalid`;
+  const tsv = [
+    "Ad soyad\tParola\tE-posta",
+    `Excel test bir ${id}\t${randomUUID()}\t${firstEmail}`,
+    `Excel test iki ${id}\t${randomUUID()}\t${firstEmail}`,
+  ].join("\r\n");
+  await page.context().addCookies((await adminApi.storageState()).cookies);
+  await page.setViewportSize({ width: 390, height: 830 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Öğrenci tablosunu aç" }).click();
+  const dialog = page.getByRole("dialog", { name: "Toplu öğrenci ekle" });
+  await dialog.getByRole("textbox", { name: "Excel satırlarını yapıştır" }).evaluate((input, clipboardText) => {
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", clipboardText);
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer }));
+  }, tsv);
+  await expect(dialog.getByLabel("1. satır Parola")).toHaveAttribute("type", "password");
+  await expect(dialog.getByLabel("1. satır E-posta")).toHaveValue(firstEmail);
+  const submit = dialog.getByRole("button", { name: "Öğrencileri oluştur" });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("1. satırda da bulunuyor");
+  await dialog.getByLabel("2. satır E-posta").fill(secondEmail);
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("2 öğrenci hesabı oluşturuldu.")).toBeVisible();
+  await expect(page.getByText(secondEmail, { exact: true })).toBeVisible();
 });

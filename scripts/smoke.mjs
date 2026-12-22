@@ -21,7 +21,7 @@ if (peerUrl) {
 function client(origin = baseUrl) {
   let cookie;
 
-  const request = async (method, path, { body, headers, status = 200, expectRetryAfter = false } = {}) => {
+  const request = async (method, path, { body, headers, status = 200, expectRetryAfter = false, withStatus = false } = {}) => {
     const url = new URL(path, origin);
     const response = await fetch(url, {
       method,
@@ -50,9 +50,10 @@ function client(origin = baseUrl) {
       assert.match(content, new RegExp(`${retryAfter} saniye`), 'Yanıt mesajı aynı bekleme süresini göstermeli.');
     }
 
-    return content && response.headers.get('content-type')?.includes('json')
+    const data = content && response.headers.get('content-type')?.includes('json')
       ? JSON.parse(content)
       : content;
+    return withStatus ? { status: response.status, data } : data;
   };
   request.cookie = () => cookie;
   return request;
@@ -350,7 +351,21 @@ await step('Cevap taslağı iki API arasında kalıcı, sürümlü ve onaydan ö
   await saveDraft(current, { ...first, expectedVersion: 2 }, { actor: reader, status: 409 });
 
   const nextQuestion = getQuestion(confirmed);
-  await saveDraft(confirmed, { questionId: nextQuestion.id, optionIndex: 0, expectedVersion: 0 }, { actor: reader });
+  // A simultaneous edit from another tab must see the winner after waiting for its lock.
+  const contenders = await Promise.all([student, reader].map((actor, optionIndex) =>
+    actor('PUT', `/api/sessions/${confirmed.id}/answer-draft`, {
+      body: { questionId: nextQuestion.id, optionIndex, expectedVersion: 0 },
+      status: [200, 409], withStatus: true,
+    })));
+  assert.deepEqual(contenders.map(result => result.status).sort(), [200, 409]);
+  const accepted = contenders.findIndex(result => result.status === 200);
+  const winner = contenders[accepted].data;
+  assert.deepEqual(winner.answerDraft, {
+    questionId: nextQuestion.id, optionIndex: accepted, version: 1,
+  });
+  assert.equal(winner.answeredCount, 1);
+  assert.deepEqual(await reader('GET', `/api/sessions/${current.id}`), winner);
+  assert.deepEqual(await startExam(exam), winner);
   const submitted = await student('POST', `/api/sessions/${current.id}/submit`);
   assert.equal(submitted.answeredCount, 1);
   assert.equal(submitted.answerDraft, undefined);

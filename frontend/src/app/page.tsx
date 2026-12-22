@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
 import { CampusScene } from "./campus-scene";
+import { cleanDrafts, hasUnsyncedDraft } from "./draft-storage";
 import { ThemePicker } from "./theme";
 import { Student } from "./student";
 import { Staff } from "./staff";
@@ -245,6 +246,8 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("tr");
 
   async function signOut() {
+    if (user.role === "student" && hasUnsyncedDraft(user.id) &&
+        !window.confirm("Sunucuya ulaşmamış sınav seçimin var. Çıkış yaparsan bu tarayıcıdaki bekleyen seçimler silinir. Çıkış yapılsın mı?")) return;
     setBusy(true);
     setIssue("");
     try {
@@ -320,6 +323,7 @@ export default function Home() {
   const [issue, setIssue] = useState("");
 
   useEffect(() => {
+    cleanDrafts();
     const controller = new AbortController();
     let mounted = true;
     let timedOut = false;
@@ -350,5 +354,8 @@ export default function Home() {
 
   if (loading) return <main className="loading-screen"><Brand /><p role="status">Oturum kontrol ediliyor…</p></main>;
   if (!user) return <Login initialIssue={issue} onSuccess={(account) => { setIssue(""); setUser(account); }} />;
-  return <Dashboard key={user.id} user={user} onLogout={() => setUser(null)} />;
+  return <Dashboard key={user.id} user={user} onLogout={() => {
+    if (user.role === "student") cleanDrafts(user.id);
+    setUser(null);
+  }} />;
 }

@@ -8,7 +8,9 @@ internal sealed class PostgresExamStore : IExamStore
     // then take a student-specific key from PostgreSQL's separate bigint advisory lock namespace.
     private const string ExamLockKey = "726201544, 1";
     internal const string TransactionLock = "SELECT pg_advisory_xact_lock(" + ExamLockKey + ")";
-    private const string SharedTransactionLock = "SELECT pg_advisory_xact_lock_shared(" + ExamLockKey + ")";
+    private const string StudentTransactionLocks =
+        "SELECT pg_advisory_xact_lock_shared(" + ExamLockKey + "); " +
+        "SELECT pg_advisory_xact_lock(hashtextextended({0}, 726201544))";
     private const string StartupLock = "SELECT pg_advisory_lock(" + ExamLockKey + ")";
     private const string StartupUnlock = "SELECT pg_advisory_unlock(" + ExamLockKey + ")";
 
@@ -160,11 +162,9 @@ internal sealed class PostgresExamStore : IExamStore
     private static Task LockScopedTransactionAsync(ExamDbContext db, string? studentId, CancellationToken cancellation) =>
         studentId is null ? db.Database.ExecuteSqlRawAsync(TransactionLock, cancellation) : LockStudentTransactionAsync(db, studentId, cancellation);
 
-    internal static async Task LockStudentTransactionAsync(ExamDbContext db, string studentId, CancellationToken cancellation)
-    {
-        await db.Database.ExecuteSqlRawAsync(SharedTransactionLock, cancellation);
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({studentId}, 726201544))", cancellation);
-    }
+    // One round trip, two ordered statements. Read the snapshot only after both locks are held.
+    internal static Task LockStudentTransactionAsync(ExamDbContext db, string studentId, CancellationToken cancellation) =>
+        db.Database.ExecuteSqlRawAsync(StudentTransactionLocks, new object[] { studentId }, cancellation);
 
     private DateTimeOffset UtcNow()
     {
@@ -193,6 +193,10 @@ internal sealed class PostgresExamStore : IExamStore
         ExamDbContext db, ExamStoreScope scope, CancellationToken cancellation)
     {
         var queries = ScopeQueries(db, scope);
+        if (scope.Kind is ExamStoreScope.Target.StudentExam or ExamStoreScope.Target.StudentSession)
+        {
+            return await LoadStudentAttemptAsync(db, queries.Users, queries.Sessions, queries.Exams, cancellation);
+        }
         // Only event recording and reporting need the session's security event history.
         var includeEvents = scope.Kind is ExamStoreScope.Target.StudentEvent or ExamStoreScope.Target.InstructorReport;
         var listingExams = scope.Kind == ExamStoreScope.Target.StudentExamList;
@@ -208,6 +212,37 @@ internal sealed class PostgresExamStore : IExamStore
             Sessions = sessions.Values.Select(session => session.ToSession()).ToList()
         };
         return (state, sessions);
+    }
+
+    private static async Task<(ExamState State, Dictionary<string, SessionRecord> Records)> LoadStudentAttemptAsync(
+        ExamDbContext db, IQueryable<ExamUser> users, IQueryable<SessionRecord> sessions,
+        IQueryable<ExamDefinition> exams, CancellationToken cancellation)
+    {
+        // A student can have at most one attempt per exam. Keep the actor even on first start
+        // and on a missing/foreign session so the service can still check the account.
+        var row = await (from user in users
+                         join attempt in sessions on user.Id equals attempt.StudentId into owned
+                         from session in owned.DefaultIfEmpty()
+                         select new { User = user, Session = session }).SingleOrDefaultAsync(cancellation);
+
+        var state = new ExamState
+        {
+            Users = row is null ? [] : [row.User],
+            Exams = await exams.AsNoTracking().ToListAsync(cancellation)
+        };
+        if (row?.Session is not { } record) return (state, []);
+
+        // Both tables have a (SessionId, QuestionId) key. Joining on the entire key
+        // keeps the unanswered question and avoids multiplying questions by answers.
+        // EF tracking populates both collections on the already tracked session.
+        await (from question in db.Set<SessionQuestionRecord>()
+               where question.SessionId == record.Id
+               join answer in db.Set<AnswerRecord>()
+                   on new { question.SessionId, question.QuestionId } equals new { answer.SessionId, answer.QuestionId } into matches
+               from answer in matches.DefaultIfEmpty()
+               select new { Question = question, Answer = answer }).LoadAsync(cancellation);
+        state.Sessions.Add(record.ToSession());
+        return (state, new Dictionary<string, SessionRecord> { [record.Id] = record });
     }
 
     private static IQueryable<ExamDefinition> StudentExamSummaries(IQueryable<ExamDefinition> exams, string studentId) =>

@@ -7,6 +7,7 @@ import {
   Hourglass, Maximize, ShieldCheck, TimerOff, TriangleAlert,
 } from "lucide-react";
 import { api, ApiError, errorMessage } from "./api";
+import { cleanDrafts, discardDraft, draftKey, isAhead, readDraft, readTab, writeDraft, writeTab } from "./draft-storage";
 
 type Question = { id: string; prompt: string; topic: string; options: string[] };
 type AnswerChoice = { questionId: string; optionIndex: number };
@@ -15,6 +16,7 @@ type PendingAnswer = { questionId: string; expectedVersion: number; requestId: s
 type DraftStatus = "idle" | "waiting" | "saving" | "retrying" | "saved" | "conflict" | "failed";
 type DraftQueue = {
   questionId: string;
+  local?: string;
   saved: AnswerDraft | null;
   desired: AnswerChoice | null;
   uncertain: AnswerChoice | null;
@@ -53,7 +55,7 @@ function requestId() {
 
 function pendingAnswer(key: string): PendingAnswer | null {
   try {
-    return JSON.parse(sessionStorage.getItem(key) ?? "null") as PendingAnswer | null;
+    return JSON.parse(readTab(key) ?? "null") as PendingAnswer | null;
   } catch {
     return null;
   }
@@ -64,10 +66,19 @@ function timer(seconds: number) {
   return `${minutes}:${(seconds % 60).toString().padStart(2, "0")}`;
 }
 
-function useAnswerDraft(path: string, cacheKey: string, questionId: string | undefined, answerDraft: AnswerDraft | null,
+function useAnswerDraft(path: string, cacheKey: string, localKey: string, session: Session,
   onSession: (session: Session) => void) {
+  const question = session.status === "active" ? session.currentQuestion : null;
+  const questionId = question?.id;
+  const optionCount = question?.options.length ?? 0;
+  const deadline = Date.parse(session.deadline);
+  const { answeredCount } = session;
+  const answerDraft = session.answerDraft;
   const [choice, setChoice] = useState<AnswerChoice | null>(null);
   const [status, setStatus] = useState<DraftStatus>("idle");
+  const [backedUp, setBackedUp] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [conflictingOption, setConflictingOption] = useState<number>();
   const queue = useRef<DraftQueue | null>(null);
   const savedQuestionId = answerDraft?.questionId;
   const savedOption = answerDraft?.optionIndex;
@@ -100,7 +111,9 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
           run.desired = null;
           run.uncertain = null;
           run.saved = next.answerDraft ?? null;
-          sessionStorage.removeItem(cacheKey);
+          writeTab(cacheKey, null);
+          if (run.local) discardDraft(localKey, run.local);
+          setRestored(false);
           setChoice(run.saved);
           setStatus("conflict");
           if (next.status !== "active" || next.currentQuestion?.id !== run.questionId) onSession(next);
@@ -139,7 +152,14 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
         run.saved = next.answerDraft;
         run.uncertain = null;
         if (run.desired?.optionIndex === run.saved.optionIndex) run.desired = null;
+        // A newer selection may have arrived while the previous PUT was in flight.
+        if (run.desired && run.local) {
+          run.local = writeDraft(localKey, { ...run.desired, expectedVersion: run.saved.version, deadline, answeredCount }, run.local);
+          setBackedUp(Boolean(run.local));
+        }
       }
+      if (run.local) discardDraft(localKey, run.local);
+      run.local = undefined;
       run.retries = 0;
       setStatus("saved");
       return true;
@@ -160,7 +180,7 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
     } finally {
       if (run.controller === controller) run.controller = null;
     }
-  }, [cacheKey, onSession, path]);
+  }, [answeredCount, cacheKey, deadline, localKey, onSession, path]);
 
   const flush = useCallback(() => {
     const run = queue.current;
@@ -172,16 +192,31 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
   useEffect(() => {
     const pending = pendingAnswer(cacheKey);
     if (pending && (pending.questionId !== questionId || pending.expectedVersion !== savedVersion)) {
-      sessionStorage.removeItem(cacheKey);
+      writeTab(cacheKey, null);
+    }
+    const local = readDraft(localKey);
+    const draft = local?.draft;
+    const matches = draft && draft.answeredCount === answeredCount && draft.questionId === questionId &&
+      draft.deadline === deadline && draft.optionIndex < optionCount;
+    const conflict = matches && draft.expectedVersion !== (savedVersion ?? 0) && draft.optionIndex !== savedOption;
+    const recover = matches && !conflict && draft.optionIndex !== savedOption;
+    if (local && !recover && (!questionId || !isAhead(local.draft, answeredCount, savedVersion ?? 0))) {
+      discardDraft(localKey, local.raw);
     }
     if (!questionId) return;
 
     const saved = savedQuestionId === questionId && savedOption !== undefined && savedVersion !== undefined
       ? { questionId, optionIndex: savedOption, version: savedVersion } : null;
-    const run: DraftQueue = { questionId, saved, desired: null, uncertain: null, refresh: false, controller: null, retries: 0 };
+    const desired = recover ? { questionId, optionIndex: draft.optionIndex } : null;
+    const run: DraftQueue = { questionId, saved, desired, local: recover ? local?.raw : undefined,
+      uncertain: null, refresh: false, controller: null, retries: 0 };
     queue.current = run;
-    setChoice(saved);
-    setStatus(saved ? "saved" : "idle");
+    setChoice(desired ?? saved);
+    setBackedUp(Boolean(desired));
+    setRestored(Boolean(desired));
+    setConflictingOption(conflict ? draft.optionIndex : undefined);
+    setStatus(conflict ? "conflict" : saved ? "saved" : "idle");
+    if (desired) flush();
     window.addEventListener("online", flush);
     return () => {
       window.removeEventListener("online", flush);
@@ -189,13 +224,19 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
       run.controller?.abort();
       queue.current = null;
     };
-  }, [cacheKey, flush, questionId, savedQuestionId, savedOption, savedVersion]);
+  }, [answeredCount, cacheKey, deadline, flush, localKey, optionCount, questionId, savedQuestionId, savedOption, savedVersion]);
 
   function choose(optionIndex: number) {
     const run = queue.current;
     if (!run || run.questionId !== questionId) return;
-    sessionStorage.removeItem(cacheKey);
+    writeTab(cacheKey, null);
     const next = { questionId: run.questionId, optionIndex };
+    const previous = run.local;
+    run.local = writeDraft(localKey, { ...next, expectedVersion: run.saved?.version ?? 0, deadline, answeredCount });
+    if (!run.local && previous) discardDraft(localKey, previous);
+    setBackedUp(Boolean(run.local));
+    setRestored(false);
+    setConflictingOption(undefined);
     setChoice(next);
     run.desired = next;
     flush();
@@ -219,11 +260,14 @@ function useAnswerDraft(path: string, cacheKey: string, questionId: string | und
     flush();
   }
 
-  return { choice: choice?.questionId === questionId ? choice : null, status, choose, confirmationVersion, refreshDraft, retry: flush };
+  return { choice: choice?.questionId === questionId ? choice : null, status, backedUp, restored, conflictingOption,
+    choose, confirmationVersion, refreshDraft, retry: flush };
 }
 
-export function ExamSession({ session, onSession, onLeave }: {
+export function ExamSession({ userId, session, visible, onSession, onLeave }: {
+  userId: string;
   session: Session;
+  visible: boolean;
   onSession: (session: Session) => void;
   onLeave: (showResults?: boolean) => void;
 }) {
@@ -241,7 +285,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const seconds = Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000));
   const localDeadlineReached = seconds === 0;
-  const draft = useAnswerDraft(path, cacheKey, active ? question?.id : undefined, session.answerDraft ?? null, onSession);
+  const draft = useAnswerDraft(path, cacheKey, draftKey(userId, id), session, onSession);
   const unsaved = active && ["waiting", "saving", "retrying", "failed"].includes(draft.status);
 
   useEffect(() => {
@@ -255,9 +299,10 @@ export function ExamSession({ session, onSession, onLeave }: {
   }, [unsaved]);
 
   useEffect(() => {
+    if (!visible) return;
     const target = active && question?.id && !confirmed ? questionPrompt.current : statusHeading.current;
     target?.focus();
-  }, [active, confirmed, question?.id]);
+  }, [active, confirmed, question?.id, visible]);
 
   useEffect(() => {
     if (!active && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -270,7 +315,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   }, [active]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !visible) return;
     let pending: AbortController | undefined;
     let requestTimeout: number | undefined;
 
@@ -311,10 +356,11 @@ export function ExamSession({ session, onSession, onLeave }: {
       window.removeEventListener("online", sendWhenVisible);
       pending?.abort();
     };
-  }, [active, onSession, path]);
+  }, [active, onSession, path, visible]);
 
   useEffect(() => {
     if (!active || !localDeadlineReached || busy) return;
+    cleanDrafts();
     let stopped = false;
     let timeout: number;
     const controller = new AbortController();
@@ -339,7 +385,7 @@ export function ExamSession({ session, onSession, onLeave }: {
   }, [active, busy, localDeadlineReached, onSession, path]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !visible) return;
     let previouslyFullscreen = Boolean(document.fullscreenElement);
     setFullscreen(previouslyFullscreen);
     function report(type: EventType) {
@@ -374,7 +420,7 @@ export function ExamSession({ session, onSession, onLeave }: {
       window.removeEventListener("offline", connectionLost);
       window.removeEventListener("online", connectionRestored);
     };
-  }, [active, path]);
+  }, [active, path, visible]);
 
   async function enterFullscreen() {
     try {
@@ -397,14 +443,14 @@ export function ExamSession({ session, onSession, onLeave }: {
       const pending = remembered?.questionId === choice.questionId && remembered.expectedVersion === expectedVersion
         ? remembered
         : { questionId: choice.questionId, expectedVersion, requestId: requestId() };
-      sessionStorage.setItem(cacheKey, JSON.stringify(pending));
+      writeTab(cacheKey, JSON.stringify(pending));
       const outgoing = { ...pending, optionIndex: choice.optionIndex };
       const next = await api<Session>(`${path}/answers`, { method: "POST", body: JSON.stringify(outgoing) });
-      sessionStorage.removeItem(cacheKey);
+      writeTab(cacheKey, null);
       onSession(next);
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        sessionStorage.removeItem(cacheKey);
+        writeTab(cacheKey, null);
         draft.refreshDraft();
         return;
       }
@@ -412,7 +458,7 @@ export function ExamSession({ session, onSession, onLeave }: {
       try {
         const next = await api<Session>(path);
         if (next.currentQuestion?.id !== question.id) {
-          sessionStorage.removeItem(cacheKey);
+          writeTab(cacheKey, null);
           setIssue("");
         }
         onSession(next);
@@ -469,7 +515,9 @@ export function ExamSession({ session, onSession, onLeave }: {
     <div className="session-layout">
       <header className="session-heading">
         <button className="session-back" type="button" disabled={busy} onClick={() => {
-          if (!unsaved || window.confirm("Son seçimin sunucuda doğrulanmadı. Sınav listesine dönersen bu seçimi kaybedebilirsin. Devam edilsin mi?")) onLeave();
+          if (!unsaved || window.confirm(draft.backedUp
+            ? "Seçimin bu tarayıcıda bekliyor. Süre dolmadan aynı tarayıcıda sınava dönüp yanıtını onaylamalısın. Listeye dönülsün mü?"
+            : "Son seçimin sunucuda doğrulanmadı. Sınav listesine dönersen bu seçimi kaybedebilirsin. Devam edilsin mi?")) onLeave();
         }}><ArrowLeft size={16} aria-hidden="true" /> Sınav listesine dön</button>
         <span className="status-pill">{session.mode === "adaptive" ? "Adaptif sınav" : "Sabit sınav"}</span>
         <h1>{session.title}</h1>
@@ -502,12 +550,20 @@ export function ExamSession({ session, onSession, onLeave }: {
             <div className="question-actions">
               <p className="answer-draft-status" role="status" data-state={draft.status}>
                 {draft.status === "idle" && "Yanıtlamak için bir seçenek işaretle."}
-                {draft.status === "waiting" && "Seçimin bu sekmede bekliyor. Bağlantı gelince taslak kaydı yeniden denenecek."}
+                {draft.status === "waiting" && (draft.backedUp
+                  ? "Seçimin bu tarayıcıda bekliyor. Bağlantı gelince taslak kaydı yeniden denenecek."
+                  : "Seçimin yalnızca bu sekmede bekliyor. Kapatırsan seçimin kaybolur.")}
                 {draft.status === "saving" && <><CloudUpload size={18} aria-hidden="true" />Taslak kaydediliyor…</>}
                 {draft.status === "retrying" && "Taslak kaydı doğrulanamadı. Otomatik olarak yeniden deneniyor…"}
-                {draft.status === "saved" && <><FileCheck2 size={18} aria-hidden="true" />Taslak kaydedildi. Yanıtını kesinleştirmek için onayla.</>}
-                {draft.status === "conflict" && "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor. Kontrol edip yeniden onayla."}
-                {draft.status === "failed" && "Taslak kaydedilemedi."}
+                {draft.status === "saved" && <><FileCheck2 size={18} aria-hidden="true" />{draft.restored
+                  ? "Bu tarayıcıdaki seçimin geri yüklendi ve taslak olarak kaydedildi. Kontrol edip onayla."
+                  : "Taslak kaydedildi. Yanıtını kesinleştirmek için onayla."}</>}
+                {draft.status === "conflict" && (draft.conflictingOption === undefined
+                  ? "Taslak başka bir oturumda güncellendi. Güncel seçim gösteriliyor. Kontrol edip yeniden onayla."
+                  : `Bu tarayıcıda ${String.fromCharCode(65 + draft.conflictingOption)} seçeneği bekliyordu. Sunucudaki taslak değişti. Seçimini kontrol edip onayla.`)}
+                {draft.status === "failed" && (draft.backedUp
+                  ? "Seçimin bu tarayıcıda bekliyor. Sunucuya kaydetmek için tekrar dene."
+                  : "Taslak kaydedilemedi. Bu sekmeyi kapatmadan tekrar dene.")}
               </p>
               {draft.status === "failed" && <button className="button button-secondary" type="button" disabled={busy || offline} onClick={draft.retry}>Tekrar dene</button>}
               <button className="button button-primary" disabled={!canConfirm || offline || busy}>{busy ? "Kaydediliyor…" : session.answeredCount + 1 === session.questionCount ? "Kaydet ve teslim et" : "Kaydet ve ilerle"}<ArrowRight size={16} aria-hidden="true" /></button>

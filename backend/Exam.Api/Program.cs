@@ -48,7 +48,7 @@ if (!databaseSettings.ShouldSerialize("Maximum Pool Size"))
 {
     databaseSettings.MaxPoolSize = 16;
 }
-builder.Services.AddDbContextFactory<ExamDbContext>(options => options.UseNpgsql(databaseSettings.ConnectionString));
+builder.Services.AddPooledDbContextFactory<ExamDbContext>(options => options.UseNpgsql(databaseSettings.ConnectionString));
 builder.Services.AddSingleton(_ => new ExamTransactionGate(Math.Clamp(databaseSettings.MaxPoolSize / 2, 1, 8)));
 builder.Services.AddSingleton<IExamStore, PostgresExamStore>();
 builder.Services.AddSingleton<ExamService>();

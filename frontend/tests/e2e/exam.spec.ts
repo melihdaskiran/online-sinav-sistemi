@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { expect, test, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
+import { expect, test as base, type APIRequest, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
 const examHeaders = { "X-Exam-Request": "1" };
 const options = ["Birinci seçenek", "İkinci seçenek", "Üçüncü seçenek", "Dördüncü seçenek"];
@@ -25,12 +25,23 @@ async function loginApi(request: APIRequestContext, credentials: Credentials, ro
   expect(user.role).toBe(role);
 }
 
-async function createAccounts(request: APIRequestContext) {
-  const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
-  const password = process.env.TEST_ADMIN_PASSWORD ?? process.env.SMOKE_ADMIN_PASSWORD;
-  if (!email || !password) throw new Error("Yalıtılmış veritabanı için TEST_ADMIN_EMAIL ve TEST_ADMIN_PASSWORD gerekiyor.");
-  await loginApi(request, { email, password }, "admin");
+// Reuse only the setup account. Each test still gets new users and browser cookies.
+const test = base.extend<{}, { adminApi: APIRequestContext }>({
+  adminApi: [async ({ playwright }, use, worker) => {
+    const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
+    const password = process.env.TEST_ADMIN_PASSWORD ?? process.env.SMOKE_ADMIN_PASSWORD;
+    if (!email || !password) throw new Error("Yalıtılmış veritabanı için TEST_ADMIN_EMAIL ve TEST_ADMIN_PASSWORD gerekiyor.");
+    const admin = await playwright.request.newContext({ baseURL: worker.project.use.baseURL });
+    try {
+      await loginApi(admin, { email, password }, "admin");
+      await use(admin);
+    } finally {
+      await admin.dispose();
+    }
+  }, { scope: "worker" }],
+});
 
+async function createAccounts(request: APIRequestContext) {
   const runId = randomUUID().slice(0, 8);
   async function create(role: "student" | "instructor"): Promise<Credentials> {
     const credentials = { email: `${role}-${runId}@exam-test.invalid`, password: randomUUID() };
@@ -84,8 +95,8 @@ async function createStudentExam(request: APIRequest, baseURL: string | undefine
   }
 }
 
-test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavyeyle eksiksiz teslim eder", async ({ page, playwright, request, baseURL }) => {
-  const { runId, instructor, student } = await createAccounts(request);
+test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavyeyle eksiksiz teslim eder", async ({ page, playwright, adminApi, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(adminApi);
   const title = `Bağlantı kontrolü ${runId}`;
   const prompts = [`${runId} numaralı birinci soru?`, `${runId} numaralı ikinci soru?`];
   await createStudentExam(playwright.request, baseURL, instructor, student, title, prompts);
@@ -148,8 +159,8 @@ test("Öğrenci bağlantı hatası ve yenileme sonrasında aynı sınavı klavye
   }))).toEqual(submitted);
 });
 
-test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve yanıtı bir kez kesinleştirir", async ({ page, playwright, request, baseURL }) => {
-  const { runId, instructor, student } = await createAccounts(request);
+test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve yanıtı bir kez kesinleştirir", async ({ page, playwright, adminApi, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(adminApi);
   const title = `Taslak kontrolü ${runId}`;
   const prompts = [`${runId} numaralı birinci soru?`, `${runId} numaralı ikinci soru?`];
   const exam = await createStudentExam(playwright.request, baseURL, instructor, student, title, prompts);
@@ -244,8 +255,8 @@ test("Öğrenci klavyeyle seçtiği taslağı sayfa yenilendiğinde görür ve y
   });
 });
 
-test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav sorusu korunur", async ({ page, request, playwright, baseURL }) => {
-  const { runId, instructor, student } = await createAccounts(request);
+test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav sorusu korunur", async ({ page, adminApi, playwright, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(adminApi);
   const courseName = `Algoritma ${runId}`;
   const topicName = `Sıralama ${runId}`;
   const originalPrompt = `Sıralama sorusu ${runId}?`;
@@ -424,7 +435,11 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   expect(bytes.subarray(0, 5).toString("ascii")).toBe("%PDF-");
   expect(bytes.length).toBeGreaterThan(1000);
 
+  const exportActions = page.locator(".report-export-actions");
+  await expect(exportActions).toBeVisible();
   await page.emulateMedia({ media: "print" });
+  await expect(exportActions).toBeHidden();
+  await expect(page.locator(".sidebar")).toBeHidden();
   await expect(page.getByRole("heading", { name: `${existingExamData.title} · Sınav raporu`, exact: true })).toBeVisible();
   await expect(stats.getByRole("columnheader", { name: "Doğru yanıt", exact: true })).toBeVisible();
   await expect(questionRow.locator(".report-question-label").first()).toBeHidden();
@@ -469,8 +484,8 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   expect(await attemptList.evaluate(list => list.scrollWidth === list.clientWidth)).toBe(true);
 });
 
-test("Çevrimdışı son seçim kaydedilir, eski sekme güncel taslağı kesinleştiremez", async ({ page, playwright, request, baseURL }) => {
-  const { runId, instructor, student } = await createAccounts(request);
+test("Çevrimdışı son seçim kaydedilir, eski sekme güncel taslağı kesinleştiremez", async ({ page, playwright, adminApi, baseURL }) => {
+  const { runId, instructor, student } = await createAccounts(adminApi);
   const title = `Çevrimdışı seçim ${runId}`;
   const exam = await createStudentExam(playwright.request, baseURL, instructor, student, title, [`${runId} numaralı soru?`]);
   await loginPage(page, student);
@@ -487,7 +502,7 @@ test("Çevrimdışı son seçim kaydedilir, eski sekme güncel taslağı kesinle
   await expect(page.getByRole("status").filter({ hasText: "Bağlantı kesildi." })).toBeVisible();
   await first.check();
   await second.check();
-  await expect(page.getByRole("status").filter({ hasText: "Seçimin bu sekmede bekliyor." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Seçimin bu tarayıcıda bekliyor." })).toBeVisible();
   await expect(finish).toBeDisabled();
 
   // Drop only the acknowledgement after the real API has saved the draft.
@@ -546,6 +561,161 @@ test("Çevrimdışı son seçim kaydedilir, eski sekme güncel taslağı kesinle
   expect(await json<Session>(await page.request.get(sessionUrl))).toMatchObject({ status: "submitted", answeredCount: 1 });
 });
 
+async function startRecoveryExam(page: Page, adminApi: APIRequestContext, factory: APIRequest, baseURL?: string, count = 1) {
+  const { runId, instructor, student } = await createAccounts(adminApi);
+  const title = `Taslak kurtarma ${runId}`;
+  const prompts = Array.from({ length: count }, (_, i) => `${runId} numaralı sınav, soru ${i + 1}?`);
+  const exam = await createStudentExam(factory, baseURL, instructor, student, title, prompts);
+  await loginPage(page, student);
+  const launched = page.waitForResponse(`**/api/exams/${exam.id}/sessions`);
+  await page.getByRole("button", { name: `${title}: Sınava gir`, exact: true }).click();
+  const session: Session = await (await launched).json();
+  await expect(page.getByRole("radio").first()).toBeVisible();
+  return { title, path: `/api/sessions/${session.id}`, questionId: session.currentQuestion!.id };
+}
+
+async function disconnectBeforeClose(page: Page, ...otherTabs: Page[]) {
+  await page.context().setOffline(true);
+  for (const tab of [page, ...otherTabs]) {
+    await expect(tab.getByText(/Bağlantı kesildi\./)).toBeVisible();
+  }
+}
+
+async function closeOffline(tab: Page) {
+  // Unload before closing the target. Disconnecting Chromium's debugger can
+  // otherwise lift offline emulation while the exam's online listener is live.
+  tab.once("dialog", dialog => dialog.accept());
+  await tab.goto("about:blank");
+  await tab.close();
+}
+
+test("Sekme kapatıldığında son çevrimdışı seçim geri yüklenir ve açık onay bekler", async ({ page, context, playwright, adminApi, baseURL }) => {
+  const { title, path, questionId } = await startRecoveryExam(page, adminApi, playwright.request, baseURL);
+  await page.getByRole("radio").nth(0).check();
+  await expect(page.getByText(/Taslak kaydedildi\./)).toBeVisible();
+  await disconnectBeforeClose(page);
+  await page.getByRole("radio").nth(1).check();
+  await page.getByRole("radio").nth(2).check();
+  await expect(page.getByText(/Seçimin bu tarayıcıda bekliyor/)).toBeVisible();
+  await page.getByRole("button", { name: "Sonuçlarım", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sonuçlarım" })).toBeVisible();
+  await page.getByRole("button", { name: "Sınavlarım", exact: true }).click();
+  await expect(page.getByRole("radio").nth(2)).toBeChecked();
+  await closeOffline(page);
+  await context.setOffline(false);
+
+  expect(await json<Session>(await context.request.get(path))).toMatchObject({
+    answeredCount: 0, answerDraft: { questionId, optionIndex: 0, version: 1 },
+  });
+  const resumed = await context.newPage();
+  await resumed.goto("/");
+  const saved = resumed.waitForResponse(`**${path}/answer-draft`);
+  await resumed.getByRole("button", { name: `${title}: Sınava devam et` }).click();
+  expect((await saved).request().postDataJSON()).toEqual({ questionId, optionIndex: 2, expectedVersion: 1 });
+  await expect(resumed.getByText(/seçimin geri yüklendi/)).toBeVisible();
+  await expect(resumed.getByRole("radio").nth(2)).toBeChecked();
+  expect(await resumed.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("exam:unsynced:")))).toEqual([]);
+  expect(await json<Session>(await resumed.request.get(path))).toMatchObject({
+    status: "active", answeredCount: 0, answerDraft: { questionId, optionIndex: 2, version: 2 },
+  });
+  await resumed.getByRole("button", { name: "Kaydet ve teslim et" }).click();
+  await expect(resumed.getByRole("heading", { name: "Sınav tamamlandı" })).toBeVisible();
+});
+
+test("Önceki soruda kalan sekme yeni sorunun çevrimdışı seçimini silemez", async ({ page, context, playwright, adminApi, baseURL }) => {
+  const { title, path } = await startRecoveryExam(page, adminApi, playwright.request, baseURL, 2);
+  const old = await context.newPage();
+  await old.goto("/");
+  await old.getByRole("button", { name: `${title}: Sınava devam et` }).click();
+  await expect(old.getByRole("radio").first()).toBeVisible();
+  await page.getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Kaydet ve ilerle" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "1");
+  await disconnectBeforeClose(page, old);
+  await page.getByRole("radio").nth(2).check();
+  await old.getByRole("radio").nth(1).check();
+  await closeOffline(old);
+  await closeOffline(page);
+  await context.setOffline(false);
+  expect((await json<Session>(await context.request.get(path))).answerDraft).toBeUndefined();
+  const resumed = await context.newPage();
+  await resumed.goto("/");
+  await resumed.getByRole("button", { name: `${title}: Sınava devam et` }).click();
+  await expect(resumed.getByText(/seçimin geri yüklendi/)).toBeVisible();
+  expect(await json<Session>(await resumed.request.get(path))).toMatchObject({
+    answeredCount: 1, answerDraft: { optionIndex: 2, version: 1 },
+  });
+});
+
+test("Kurtarma sırasında daha yeni sunucu taslağı korunur", async ({ page, context, playwright, adminApi, baseURL }) => {
+  const { title, path, questionId } = await startRecoveryExam(page, adminApi, playwright.request, baseURL);
+  await disconnectBeforeClose(page);
+  await page.getByRole("radio").nth(1).check();
+  await expect(page.getByText(/Seçimin bu tarayıcıda bekliyor/)).toBeVisible();
+  await closeOffline(page);
+  await context.setOffline(false);
+  await json(await context.request.put(`${path}/answer-draft`, {
+    headers: examHeaders, data: { questionId, optionIndex: 3, expectedVersion: 0 },
+  }));
+  const resumed = await context.newPage();
+  await resumed.goto("/");
+  await resumed.getByRole("button", { name: `${title}: Sınava devam et` }).click();
+  await expect(resumed.getByText(/B seçeneği bekliyordu/)).toBeVisible();
+  await expect(resumed.getByRole("radio").nth(3)).toBeChecked();
+  expect(await json<Session>(await resumed.request.get(path))).toMatchObject({
+    answeredCount: 0, answerDraft: { questionId, optionIndex: 3, version: 1 },
+  });
+});
+
+test("Süresi dolan seçim geri yüklenmez ve çıkışta yalnız ilgili hesabın taslağı temizlenir", async ({ page, context, playwright, adminApi, baseURL }) => {
+  const { path } = await startRecoveryExam(page, adminApi, playwright.request, baseURL);
+  await disconnectBeforeClose(page);
+  await page.getByRole("radio").first().check();
+  const key = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.startsWith("exam:unsynced:"))!;
+    const draft = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify({ ...draft, deadline: Date.now() - 1000 }));
+    localStorage.setItem("exam:unsynced:other:session", JSON.stringify(draft));
+    return key;
+  });
+  await closeOffline(page);
+  await context.setOffline(false);
+  const resumed = await context.newPage();
+  await resumed.goto("/");
+  await resumed.getByRole("button", { name: /: Sınava devam et$/ }).click();
+  await expect(resumed.getByText("Yanıtlamak için bir seçenek işaretle.")).toBeVisible();
+  expect(await resumed.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  await resumed.route(`**${path}/answer-draft`, route => route.abort());
+  await resumed.getByRole("radio").nth(1).check();
+  await expect(resumed.getByText(/Otomatik olarak yeniden deneniyor/)).toBeVisible();
+  const logout = resumed.getByRole("button", { name: "Çıkış yap", exact: true });
+  resumed.once("dialog", dialog => dialog.dismiss());
+  await logout.click();
+  expect(await resumed.evaluate(k => localStorage.getItem(k), key)).not.toBeNull();
+  resumed.once("dialog", dialog => dialog.accept());
+  await logout.click();
+  await expect(resumed.getByRole("heading", { name: "Oturum aç" })).toBeVisible();
+  expect(await resumed.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("exam:unsynced:"))))
+    .toEqual(["exam:unsynced:other:session"]);
+});
+
+test("Depolama engelliyken seçim bellekte bekler ve bağlantı gelince teslim edilebilir", async ({ page, context, playwright, adminApi, baseURL }) => {
+  await page.addInitScript(() => {
+    for (const name of ["localStorage", "sessionStorage"]) {
+      Object.defineProperty(window, name, { get() { throw new DOMException("Access denied", "SecurityError"); } });
+    }
+  });
+  await startRecoveryExam(page, adminApi, playwright.request, baseURL);
+  await context.setOffline(true);
+  await page.getByRole("radio").nth(1).check();
+  await expect(page.getByText(/yalnızca bu sekmede bekliyor/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Kaydet ve teslim et" })).toBeDisabled();
+  await context.setOffline(false);
+  await expect(page.getByText(/Taslak kaydedildi\./)).toBeVisible();
+  await page.getByRole("button", { name: "Kaydet ve teslim et" }).click();
+  await expect(page.getByRole("heading", { name: "Sınav tamamlandı" })).toBeVisible();
+});
+
 test("Üç rol ile adaptif sınav, seçim açıklaması ve kapandıktan sonra sonuç yayımı", async ({ page, browser, baseURL }) => {
   test.setTimeout(125_000);
   const email = process.env.TEST_ADMIN_EMAIL ?? process.env.SMOKE_ADMIN_EMAIL;
@@ -566,6 +736,15 @@ test("Üç rol ile adaptif sınav, seçim açıklaması ve kapandıktan sonra so
 
   const instructor = await register("instructor");
   const student = await register("student");
+  for (const action of ["Kurtarma kodu oluştur", "Hesabı devre dışı bırak"]) {
+    const trigger = page.getByRole("button", { name: `Tarayıcı student ${key}: ${action}`, exact: true });
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog", { name: action, exact: true });
+    await expect(dialog.getByRole("heading", { name: action })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
   await page.getByRole("button", { name: "Çıkış yap", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Oturum aç" })).toBeVisible();
   await loginPage(page, instructor);

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { ApiError, api, errorMessage } from "./api";
 import { ExamSession, type Session } from "./exam-session";
+import { discardDraft, draftKey, readDraft, readTab, writeTab } from "./draft-storage";
 import { CampusScene } from "./campus-scene";
 
 type Exam = {
@@ -135,17 +136,21 @@ export function Student({ userId, name, section, onSection }: {
       api<Result[]>("/results", { signal }),
     ]);
     if (signal?.aborted) return;
+    for (const { sessionId } of nextResults) {
+      const key = draftKey(userId, sessionId);
+      const saved = readDraft(key);
+      if (saved) discardDraft(key, saved.raw);
+    }
     setExams(nextExams);
     setResults(nextResults);
-  }, []);
+  }, [userId]);
 
   const displaySession = useCallback((next: Session) => {
     if (endedSessions.current.has(next.id)) return;
     if (next.status !== "active") endedSessions.current.add(next.id);
     displayedSessionId.current = next.id;
     setSession(next);
-    if (next.status === "active") sessionStorage.setItem(cacheKey, next.id);
-    else sessionStorage.removeItem(cacheKey);
+    writeTab(cacheKey, next.status === "active" ? next.id : null);
   }, [cacheKey]);
 
   const updateSession = useCallback((next: Session) => {
@@ -157,13 +162,13 @@ export function Student({ userId, name, section, onSection }: {
     const controller = new AbortController();
     async function restore() {
       try {
-        const remembered = sessionStorage.getItem(cacheKey);
+        const remembered = readTab(cacheKey);
         if (remembered) {
           try {
             const next = await api<Session>(`/sessions/${remembered}`, { signal: controller.signal });
             if (!controller.signal.aborted) displaySession(next);
           } catch (error) {
-            if (error instanceof ApiError && [403, 404].includes(error.status)) sessionStorage.removeItem(cacheKey);
+            if (error instanceof ApiError && [403, 404].includes(error.status)) writeTab(cacheKey, null);
             else throw error;
           }
         }
@@ -221,7 +226,7 @@ export function Student({ userId, name, section, onSection }: {
   }
 
   function leave(showResults = false) {
-    sessionStorage.removeItem(cacheKey);
+    writeTab(cacheKey, null);
     displayedSessionId.current = null;
     setSession(null);
     void exitExamFullscreen();
@@ -229,9 +234,14 @@ export function Student({ userId, name, section, onSection }: {
     if (showResults) onSection("results");
   }
 
-  if (section !== "results" && session) {
-    return <ExamSession key={session.id} session={session} onSession={updateSession} onLeave={leave} />;
-  }
+  // Keep the live queue and its latest server version while viewing results.
+  const examView = session && (
+    <div hidden={section === "results"}>
+      <ExamSession key={session.id} userId={userId} session={session} visible={section !== "results"}
+        onSession={updateSession} onLeave={leave} />
+    </div>
+  );
+  if (section !== "results" && examView) return <>{examView}</>;
 
   const errorNotice = issue && (
     <div className="inline-alert" role="alert"><span>{issue}</span><button className="button button-secondary" type="button" onClick={reload}>Tekrar dene</button></div>
@@ -240,6 +250,7 @@ export function Student({ userId, name, section, onSection }: {
   if (section === "results") {
     return (
       <>
+        {examView}
         <div className="section-heading-row">
           <div className="page-heading"><h1>Sonuçlarım</h1><p>Tamamladığın sınavları ve eğitmenin yayımladığı puanları gör.</p></div>
           <button type="button" className="button button-secondary" onClick={reload} disabled={loading}><RefreshCw size={16} aria-hidden="true" /> Sonuçları güncelle</button>

@@ -15,8 +15,9 @@ type StudentLink = {
   disabled: boolean;
   viaGroup: boolean;
   viaExam: boolean;
+  classLinks?: string[];
 };
-type Links = { institutions: string[]; students: StudentLink[] };
+type Links = { institutions: string[]; students: StudentLink[]; assignments?: string[] };
 const studentPageSize = 20;
 
 export function InstructorDirectory({ instructor }: { instructor: Instructor }) {
@@ -105,7 +106,12 @@ function DirectoryContent({ path, busy, setBusy }: {
           <>
             {links.institutions.length ? (
               <ul aria-label="Bağlı kurumlar">{links.institutions.map((institution) => <li key={institution}>{institution}</li>)}</ul>
-            ) : <p className="muted">Bu eğitmene kurum eklenmemiş.</p>}
+            ) : !links.assignments?.length && <p className="muted">Bu eğitmene kurum eklenmemiş.</p>}
+            {links.assignments?.length && <div className="form-grid">
+              <h4>Kurumlardaki dersler</h4>
+              <ul>{links.assignments.map(label => <li key={label}>{label}</li>)}</ul>
+              <small className="muted">Sınıf ve ders bağlantılarını Kurumlar ekranından yönetebilirsin.</small>
+            </div>}
             <button type="button" className="button button-secondary justify-self-start"
               onClick={() => { setDraft(links.institutions.join("\n")); setStatus({}); }}>Kurumları düzenle</button>
           </>
@@ -131,7 +137,7 @@ function DirectoryContent({ path, busy, setBusy }: {
       </section>
       <section className="form-grid instructor-students" aria-label="Bağlı öğrenciler">
         <h3>Bağlı öğrenciler ({links.students.length})</h3>
-        <p className="muted">Öğrenciler bu eğitmenin gruplarına üyelikleri veya sınav atamaları üzerinden gösterilir.</p>
+        <p className="muted">Sınıf ve ders bağlantıları, özel grup üyelikleri ve kayıtlı sınav atamaları ayrı gösterilir.</p>
         {links.students.length > 0 ? (
           <>
             <label className="field">
@@ -148,6 +154,7 @@ function DirectoryContent({ path, busy, setBusy }: {
                     <strong>{student.name}</strong>
                     <span className="muted">{student.email}</span>
                     <div className="button-row">
+                      {student.classLinks?.map(label => <span key={label} className="status-pill">{label}</span>)}
                       {student.viaGroup && <span className="status-pill">Grup üyesi</span>}
                       {student.viaExam && <span className="status-pill">Sınav ataması</span>}
                       {student.disabled && <span className="status-pill">Devre dışı</span>}

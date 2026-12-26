@@ -166,7 +166,7 @@ export function StudentPicker({ groups, initialEmails = [] }: { groups: GroupOpt
                         const selected = event.target.checked;
                         setSelectedGroups((current) => toggleSelection(current, group.id, selected));
                       }} />
-                    <span>{group.name} <small>({group.students.length} öğrenci)</small>
+                    <span>{group.id.startsWith("class-") && <strong>Sınıf · </strong>}{group.name} <small>({group.students.length} öğrenci)</small>
                       {overLimit && <small className="block">Bu grup atama sınırını aşıyor.</small>}
                     </span>
                   </label>

@@ -6,6 +6,7 @@ import { Building2, History, KeyRound, Search, ShieldCheck, UserRoundCheck, User
 import { api, errorMessage } from "./api";
 import { BulkStudentImport } from "./bulk-student-import";
 import { InstructorDirectory } from "./instructor-directory";
+import { Roster } from "./roster";
 import { formatDate, MutationFeedback, Panel, RequestFeedback, searchText, useRequest, type FormState } from "./staff-ui";
 
 const roleLabels = { admin: "Yönetici", instructor: "Eğitmen", student: "Öğrenci" };
@@ -27,6 +28,13 @@ const auditLabels: Record<string, string> = {
   recovery_issued: "Kurtarma kodu oluşturuldu",
   recovery_used: "Kurtarma kodu kullanıldı",
   instructor_institutions_updated: "Eğitmenin kurumları güncellendi",
+  period_created: "Kurum ve dönem eklendi",
+  class_created: "Sınıf oluşturuldu",
+  class_member_added: "Öğrenci sınıfa eklendi",
+  class_member_removed: "Öğrenci sınıftan çıkarıldı",
+  lesson_assigned: "Eğitmen derse bağlandı",
+  lesson_updated: "Ders katılımı güncellendi",
+  lesson_removed: "Ders bağlantısı kaldırıldı",
 };
 
 const auditIcons: Record<string, LucideIcon> = {
@@ -36,6 +44,13 @@ const auditIcons: Record<string, LucideIcon> = {
   recovery_issued: KeyRound,
   recovery_used: ShieldCheck,
   instructor_institutions_updated: Building2,
+  period_created: Building2,
+  class_created: Building2,
+  class_member_added: UserRoundPlus,
+  class_member_removed: UserRoundMinus,
+  lesson_assigned: Building2,
+  lesson_updated: Building2,
+  lesson_removed: Building2,
 };
 
 type AuditEntry = { id: string; action: string; at: string; actorName: string | null; targetName: string | null };
@@ -327,5 +342,6 @@ function Audit() {
 }
 
 export function Admin({ section, currentUserId }: { section: string; currentUserId: string }) {
+  if (section === "roster") return <Roster />;
   return section === "audit" ? <Audit /> : <Users currentUserId={currentUserId} />;
 }

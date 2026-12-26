@@ -105,7 +105,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
             }
             state.Exams.Add(exam);
             return StaffView(state, exam, now);
-        }, courseCatalogInstructorId: instructorId);
+        }, courseCatalogInstructorId: instructorId, rosterInstructorId: instructorId);
     }
 
     private static TopicQuota[] ResolveQuotas(List<Course> courses, string instructorId,
@@ -141,7 +141,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         ApplyAccess(exam, ValidateAccess(request.OpensAt, request.ClosesAt),
             StudentGroups.ResolveMembers(state, instructorId, request.GroupIds, request.StudentEmails));
         return StaffView(state, exam, now);
-    });
+    }, rosterInstructorId: instructorId);
 
     public ExamView SetPublication(string instructorId, string examId, PublicationRequest request)
     {

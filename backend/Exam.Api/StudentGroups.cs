@@ -15,11 +15,12 @@ internal sealed class StudentGroups(IDbContextFactory<ExamDbContext> factory, Ex
             .Where(group => group.InstructorId == instructorId)
             .OrderBy(group => group.NormalizedName)
             .ToArrayAsync(cancellationToken);
-        var studentIds = groups.SelectMany(group => group.Members).Select(member => member.StudentId).Distinct().ToArray();
+        var available = groups.Concat(ClassDirectory.AsGroups(db, instructorId)).ToArray();
+        var studentIds = available.SelectMany(group => group.Members).Select(member => member.StudentId).Distinct().ToArray();
         var students = await db.Users.AsNoTracking().Where(user => studentIds.Contains(user.Id))
             .Select(user => new GroupStudentView(user.Id, user.Email, user.Name))
             .ToDictionaryAsync(student => student.Id, cancellationToken);
-        return groups.Select(group => ToView(group, group.Members.Select(member => students[member.StudentId]))).ToArray();
+        return available.Select(group => ToView(group, group.Members.Select(member => students[member.StudentId]))).ToArray();
     }
 
     public async Task<StudentGroupView> CreateAsync(string instructorId, CreateStudentGroupRequest request,

@@ -3,7 +3,8 @@ namespace Exam.Api;
 internal interface IExamStore
 {
     TResult Read<TResult>(Func<ExamState, TResult> query);
-    TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change, string? courseCatalogInstructorId = null);
+    TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change, string? courseCatalogInstructorId = null,
+        string? rosterInstructorId = null);
     Task<TResult> ReadScopedAsync<TResult>(Func<ExamState, TResult> query, ExamStoreScope scope, CancellationToken cancellation);
     Task<TResult> WriteScopedAsync<TResult>(Func<ExamState, DateTimeOffset, TResult> change, ExamStoreScope scope, CancellationToken cancellation);
 }

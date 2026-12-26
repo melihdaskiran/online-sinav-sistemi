@@ -117,9 +117,21 @@ npm run dev
 
 Web uygulaması `/api/*` isteklerini varsayılan olarak `http://127.0.0.1:5000` adresine iletir. Gerekirse derleme ve çalıştırma ortamında `BACKEND_URL` değerini ayarlayın. Web üretim derlemesi için `npm run build` ve `npm run start` komutlarını kullanın.
 
+### Kurum, dönem ve ortak sınıf listeleri
+
+**Yönetici → Kurumlar** ekranında **Kurum ve dönem ekle** ile okulu ve dönemi kaydedin. Aynı adlı sınıflar farklı okul ve dönemlerde ayrı tutulur. Eğitmen profiline daha önce yazılmış kurumlar öneri olarak gelir. Eski sınav ya da özel gruplardan otomatik sınıf üyeliği oluşturulmaz.
+
+1. **Toplu liste ekle** ile Excel’den yapıştırın veya bir `.xlsx` dosyası yükleyin (en fazla 1 MB, ilk sayfa, başlık hariç 100 satır). Formül yerine değer kullanın. **Excel başlıklarını kopyala** ile örnek sütunları alın.
+2. Öğrenci listesinde **Ad soyad | E-posta | Sınıf | İlk parola** kullanın. Ortak sınıf seçtiyseniz sınıf sütununu atlayabilirsiniz. Mevcut etkin öğrenci için e-posta yeterlidir. Kayıtlı hesabın adı ve parolası değişmez. Yeni öğrencilerde ad soyad ve 14–256 karakterlik ilk parola gerekir. Yeni sınıflar öğrenci aktarımıyla da açılabilir.
+3. Eğitmen listesinin sütunları **E-posta | Ders | Sınıf** şeklindedir. Eğitmen hesabı etkin olmalı ve sınıf seçilen dönemde bulunmalıdır. Elle atama için **Eğitmen bağla** üzerinden birden fazla sınıf seçilebilir. Yeni bağlantıya tüm sınıfı ekleyebilir, seçili öğrencilerle başlayabilir veya boş listeyi daha sonra doldurabilirsiniz.
+4. **Listeyi önizle** ile hatalı satırları düzeltin ve **Listeyi kaydet** ile doğrulanan listeyi tek işlemde kaydedin. Aynı üyelikler, tekrarlar ve mevcut ders bağlantıları atlanır. Listede bulunmayan önceki üyeler korunur.
+5. **Sınıflar** ve **Eğitmenler** görünümlerinden ders bazında **Öğrencileri seç** ile katılımı güncelleyin. Tüm sınıfa bağlı ders yeni üyeleri otomatik alır. Seçili listeye sonradan gelen öğrenciler ayrıca eklenir. Kurum ve dönem sayacında ortak öğrenciler yalnızca bir kez sayılır.
+
+Eğitmen, **Öğrenci grupları** ekranından yönetimce bağlanmış ders listesini salt okunur olarak görür. Sınava öğrenci seçerken sınıf listesini de kullanabilir. Seçilen kişiler kayıt anında tekilleştirilir. Sınıftan çıkarma, ders bağlantısını kaldırma ve yeni üyelikler önceden kaydedilmiş sınav atamalarını veya geçmiş notları değiştirmez. Özel gruplar bağımsız çalışmaya devam eder.
+
 ### Hesap yönetimi ve parola kurtarma
 
-Yönetici **Kullanıcılar** ekranında eğitmenin **Bağlantıları görüntüle** düğmesinden grup üyelikleri veya sınav atamaları yoluyla ilişkili öğrencileri görür. Aynı pencereden eğitmenin kurum adlarını yönetebilir. Kurumlar kullanıcı bilgisi olarak saklanır.
+Yönetici **Kullanıcılar** ekranında eğitmenin **Bağlantıları görüntüle** düğmesinden ders bağlantıları, özel grup üyelikleri ve sınav atamalarından gelen öğrencileri görür. Aynı pencereden eğitmenin kurum adlarını yönetebilir. Kurumlar kullanıcı bilgisi olarak saklanır.
 
 **Toplu öğrenci ekle** formuna Excel’den **Ad soyad**, **E-posta** ve **Parola** sırasıyla en fazla 100 öğrenci satırı yapıştırılabilir. Önizlemede satırlar düzenlenebilir. Geçersiz satır veya kayıtlı e-posta varsa bütün liste düzeltilmek üzere geri çevrilir.
 

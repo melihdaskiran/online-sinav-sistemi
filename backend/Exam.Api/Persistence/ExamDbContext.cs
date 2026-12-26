@@ -33,6 +33,9 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
     public DbSet<PasswordRecovery> PasswordRecoveries => Set<PasswordRecovery>();
     public DbSet<AccountAuditEntry> AccountAuditEntries => Set<AccountAuditEntry>();
     public DbSet<StudentGroup> StudentGroups => Set<StudentGroup>();
+    public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
+    public DbSet<SchoolClass> SchoolClasses => Set<SchoolClass>();
+    public DbSet<TeachingAssignment> TeachingAssignments => Set<TeachingAssignment>();
     public DbSet<Course> Courses => Set<Course>();
     public DbSet<CourseTopic> CourseTopics => Set<CourseTopic>();
     public DbSet<Question> Questions => Set<Question>();
@@ -87,6 +90,46 @@ internal sealed class ExamDbContext(DbContextOptions<ExamDbContext> options) : D
             audit.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.ActorUserId)
                 .OnDelete(DeleteBehavior.Restrict);
             audit.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.TargetUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AcademicPeriod>(period =>
+        {
+            period.ToTable("academic_periods");
+            period.HasIndex(item => new { item.InstitutionKey, item.TermKey }).IsUnique();
+            period.HasMany(item => item.Classes).WithOne().HasForeignKey(item => item.PeriodId);
+        });
+
+        modelBuilder.Entity<SchoolClass>(room =>
+        {
+            room.ToTable("school_classes");
+            room.HasIndex(item => new { item.PeriodId, item.NameKey }).IsUnique();
+            room.HasMany(item => item.Members).WithOne().HasForeignKey(item => item.ClassId);
+            room.HasMany(item => item.Lessons).WithOne().HasForeignKey(item => item.ClassId);
+        });
+
+        modelBuilder.Entity<ClassMember>(member =>
+        {
+            member.ToTable("class_members");
+            member.HasKey(item => new { item.ClassId, item.StudentId });
+            member.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TeachingAssignment>(lesson =>
+        {
+            lesson.ToTable("teaching_assignments");
+            lesson.HasIndex(item => new { item.InstructorId, item.ClassId, item.CourseKey }).IsUnique();
+            lesson.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.InstructorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            lesson.HasMany(item => item.Members).WithOne().HasForeignKey(item => item.AssignmentId);
+        });
+
+        modelBuilder.Entity<LessonMember>(member =>
+        {
+            member.ToTable("lesson_members");
+            member.HasKey(item => new { item.AssignmentId, item.StudentId });
+            member.HasOne<ExamUser>().WithMany().HasForeignKey(item => item.StudentId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

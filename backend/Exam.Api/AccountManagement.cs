@@ -70,6 +70,10 @@ internal sealed partial class AccountManagement(IDbContextFactory<ExamDbContext>
     private static async Task<InstructorLinksView> InstructorLinksAsync(
         ExamDbContext db, string instructorId, string[] institutions, CancellationToken cancellation)
     {
+        var lessons = await ClassDirectory.ForInstructor(db, instructorId).ToArrayAsync(cancellation);
+        var labels = lessons.SelectMany(lesson => lesson.StudentIds.Select(id => (id, lesson.Label)))
+            .ToLookup(item => item.id, item => item.Label);
+        var classStudentIds = labels.Select(group => group.Key).ToArray();
         var groupedStudents = db.StudentGroups.Where(group => group.InstructorId == instructorId)
             .SelectMany(group => group.Members).Select(member => member.StudentId);
         var assignedStudents = db.Exams.Where(exam => exam.InstructorId == instructorId)
@@ -79,12 +83,16 @@ internal sealed partial class AccountManagement(IDbContextFactory<ExamDbContext>
                               where student.Role == ExamRoles.Student
                               let viaGroup = groupedStudents.Contains(student.Id)
                               let viaExam = assignedStudents.Contains(student.Id)
-                              where viaGroup || viaExam
+                              where viaGroup || viaExam || classStudentIds.Contains(student.Id)
                               orderby student.Name, student.Email
                               select new InstructorStudentLink(
                                   student.Id, student.Name, student.Email, student.Disabled, viaGroup, viaExam))
             .ToArrayAsync(cancellation);
-        return new InstructorLinksView(institutions, students);
+        return new InstructorLinksView(institutions, students.Select(student =>
+            labels.Contains(student.Id) ? student with { ClassLinks = labels[student.Id].ToArray() } : student).ToArray())
+        {
+            Assignments = lessons.Length == 0 ? null : lessons.Select(x => x.Label).ToArray()
+        };
     }
 
     private async Task RequireAdminSessionAsync(

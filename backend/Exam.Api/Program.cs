@@ -184,10 +184,12 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.Use(async (context, next) =>
 {
-    if (context.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "ImportStudents" &&
-        context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+    if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
     {
-        size.MaxRequestBodySize = 512 * 1024;
+        var endpoint = context.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName;
+        if (endpoint is "ImportStudents" or "RosterPreview" or "RosterImport" or "LessonSelection")
+            size.MaxRequestBodySize = 512 * 1024;
+        if (endpoint == "ReadRosterExcel") size.MaxRequestBodySize = 1536 * 1024;
     }
     await next();
 });
@@ -241,6 +243,7 @@ api.MapPost("/auth/recover", async (RecoverPasswordRequest request, AccountManag
 }).AllowAnonymous().RequireRateLimiting("credentials");
 
 var administrator = api.MapGroup("").RequireAuthorization(ExamRoles.Admin);
+administrator.MapRosterEndpoints();
 administrator.MapGet("/users", (AccountManagement accounts, CancellationToken cancellation) =>
     accounts.ListUsersAsync(cancellation));
 administrator.MapPost("/users", async (ClaimsPrincipal actor, CreateUserRequest request, AccountManagement accounts, CancellationToken cancellation) =>

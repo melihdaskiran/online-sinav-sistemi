@@ -85,10 +85,11 @@ export function Groups() {
                       </details>
                     ) : <span className="muted">Üye yok</span>}
                   </div>
+                  {group.id.startsWith("class-") ? <span className="status-pill">Kurum sınıfı</span> :
                   <button className="button button-secondary" type="button" aria-label={`${group.name}: Üyeleri düzenle`} disabled={state.pending} onClick={() => {
                     chooseGroup(group);
                     editor.current?.focus();
-                  }}><PencilLine aria-hidden="true" size={15} />Üyeleri düzenle</button>
+                  }}><PencilLine aria-hidden="true" size={15} />Üyeleri düzenle</button>}
                 </li>
               ))}
             </ul>

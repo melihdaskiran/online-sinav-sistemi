@@ -5,6 +5,7 @@ import { ClipboardList, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { api, errorMessage } from "./api";
 import { MutationFeedback, Panel, type FormState } from "./staff-ui";
+import { headerName, spreadsheetCells, readExcel } from "./spreadsheet";
 import "./bulk-student-import.css";
 
 type StudentFields = { name: string; email: string; password: string };
@@ -23,62 +24,7 @@ const headerAliases = {
   password: ["parola", "sifre", "ilkparola", "password", "initialpassword"],
 };
 
-function headerName(value: string) {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i").replace(/[^a-z]/g, "");
-}
-
-function readSpreadsheet(text: string): StudentFields[] {
-  if (text.length > 100_000) throw new Error("Bir defada en fazla 100 öğrencinin üç sütununu yapıştırın.");
-  const records: string[][] = [];
-  let row: string[] = [];
-  let value = "";
-  let inQuotes = false;
-  let afterQuote = false;
-
-  function finishCell() {
-    row.push(value);
-    value = "";
-    afterQuote = false;
-  }
-
-  function finishRow() {
-    finishCell();
-    if (row.some(cell => cell.trim() !== "")) records.push(row);
-    row = [];
-  }
-
-  const source = text.replace(/^\uFEFF/, "");
-  for (let index = 0; index < source.length; index++) {
-    const character = source[index];
-    if (inQuotes) {
-      if (character === '"' && source[index + 1] === '"') {
-        value += '"';
-        index++;
-      } else if (character === '"') {
-        inQuotes = false;
-        afterQuote = true;
-      } else {
-        value += character;
-      }
-      continue;
-    }
-
-    if (character === "\t") {
-      finishCell();
-    } else if (character === "\n" || character === "\r") {
-      finishRow();
-      if (character === "\r" && source[index + 1] === "\n") index++;
-    } else if (afterQuote) {
-      throw new Error("Hücre biçimi okunamadı. Excel’den üç sütunu tekrar kopyalayın.");
-    } else if (character === '"' && value.length === 0) {
-      inQuotes = true;
-    } else {
-      value += character;
-    }
-  }
-  if (inQuotes) throw new Error("Kapanmamış bir tırnak var. Excel’den üç sütunu tekrar kopyalayın.");
-  finishRow();
-
+function studentFields(records: string[][]): StudentFields[] {
   const header = (records[0] ?? []).map(headerName);
   const positions = columns.map(({ key }) => header.findIndex(value => headerAliases[key].includes(value)));
   const hasHeader = header.length === columns.length && positions.every(index => index >= 0);
@@ -136,21 +82,28 @@ export function BulkStudentImport({ onImported }: { onImported: () => void }) {
     }
   }
 
+  function append(cells: string[][]) {
+    const pasted = studentFields(cells);
+    const filled = rows.filter(row => row.name || row.email || row.password);
+    if (filled.length + pasted.length > maximumRows) {
+      throw new Error("Tablo en fazla 100 öğrenci alır. Yeni satırlar için önce tablodaki satırları azaltın.");
+    }
+    setRows([...filled, ...pasted.map(fields => createRow(fields))]);
+    setForm({});
+    setPreview(pasted.length + " satır önizlemeye alındı.");
+  }
+
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     event.preventDefault();
     if (form.pending) return;
-    try {
-      const pasted = readSpreadsheet(event.clipboardData.getData("text/plain"));
-      const filled = rows.filter(row => row.name || row.email || row.password);
-      if (filled.length + pasted.length > maximumRows) {
-        throw new Error("Tablo en fazla 100 öğrenci alır. Yeni satırlar için önce tablodaki satırları azaltın.");
-      }
-      setRows([...filled, ...pasted.map(fields => createRow(fields))]);
-      setForm({});
-      setPreview(pasted.length + " satır önizlemeye alındı.");
-    } catch (error) {
-      setForm({ error: errorMessage(error) });
-    }
+    try { append(spreadsheetCells(event.clipboardData.getData("text/plain"))); }
+    catch (error) { setForm({ error: errorMessage(error) }); }
+  }
+
+  async function upload(file: File) {
+    setForm({ pending: true });
+    try { append(await readExcel(file)); }
+    catch (error) { setForm({ error: errorMessage(error) }); }
   }
 
   function changeCell(id: number, key: keyof StudentFields, value: string) {
@@ -199,7 +152,7 @@ export function BulkStudentImport({ onImported }: { onImported: () => void }) {
   return (
     <Panel title="Toplu öğrenci ekle" titleId="bulk-student-heading">
       <div className="form-grid">
-        <p className="muted">Excel’den öğrenci listesini yapıştırın veya satırları elle girin.</p>
+        <p className="muted">Excel’den yapıştırın veya .xlsx yükleyin. Sınıf ataması için Kurumlar → Toplu liste ekle bölümünü kullanın.</p>
         <MutationFeedback state={notice} />
         <Dialog.Root open={open} onOpenChange={changeOpen}>
           <Dialog.Trigger asChild>
@@ -221,6 +174,13 @@ export function BulkStudentImport({ onImported }: { onImported: () => void }) {
                 <span>Excel satırlarını yapıştır</span>
                 <textarea rows={2} value="" onChange={() => {}} onPaste={paste} disabled={form.pending}
                   autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Ctrl+V ile yapıştır" />
+              </label>
+              <label className="field"><span>Excel dosyası yükle (.xlsx)</span>
+                <input type="file" accept=".xlsx" disabled={form.pending} onChange={event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void upload(file);
+                }} />
               </label>
               <form className="form-grid" onSubmit={submit}>
                 <div className="bulk-student-toolbar">

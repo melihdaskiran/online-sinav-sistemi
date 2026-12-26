@@ -424,3 +424,160 @@ test("Yönetici Excel satırlarını maskeli tabloda düzenler ve kaydeder", asy
   await expect(page.getByText("2 öğrenci hesabı oluşturuldu.")).toBeVisible();
   await expect(page.getByText(secondEmail, { exact: true })).toBeVisible();
 });
+
+test("Kurum sınıfı iki eğitmen arasında paylaşılır, ders seçimi ve sınav ataması korunur", async ({ page, playwright, adminApi, baseURL }) => {
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
+  const admin = adminApi;
+  const first = await playwright.request.newContext({ baseURL });
+  const second = await playwright.request.newContext({ baseURL });
+  const scope = { institution: "Deneme Üniversitesi " + randomUUID().slice(0, 8), term: "2026 Güz" };
+  const endpoint = "/api/roster";
+  try {
+    await login(first, exam.instructor);
+    await login(second, exam.otherInstructor);
+    expect((await first.get(endpoint)).status()).toBe(403);
+    expect((await first.post(endpoint + "/import", {headers, data: {}})).status()).toBe(403);
+    const period = await read<{ id:string }>(await admin.post(endpoint + "/terms", {headers, data:scope}));
+    const roomsPath = endpoint + "/" + period.id + "/classes";
+    await read(await admin.post(roomsPath, {headers, data:{name:"A"}}));
+
+    await page.context().addCookies((await admin.storageState()).cookies);
+    await page.goto("/");
+    await page.getByRole("button", {name:"Kurumlar", exact:true}).click();
+    await page.getByRole("combobox", {name:"Kurum",exact:true}).selectOption({label:scope.institution});
+    await page.getByRole("button", {name:"Toplu liste ekle"}).click();
+    const popup = page.getByRole("dialog");
+    await popup.getByRole("combobox",{name:"Ortak sınıf"}).selectOption({label:"A"});
+    const clipboard = ["E-posta", exam.student.email, exam.finishedStudent.email, exam.student.email, "bozuk"].join("\n");
+    await popup.locator("textarea").evaluate((input, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    }, clipboard);
+    await popup.getByRole("button", {name:"Listeyi önizle"}).click();
+    await expect(popup.getByRole("status")).toContainText("1 hata");
+    await expect(popup.getByRole("button",{name:"Listeyi kaydet"})).toBeDisabled();
+    await popup.getByRole("button",{name:"4. satırı sil"}).click();
+    await popup.getByRole("button", {name:"Listeyi önizle"}).click();
+    await expect(popup.getByRole("status")).toContainText("1 atlanacak");
+    await popup.getByRole("button", {name:"Listeyi kaydet"}).click();
+    await expect(popup).toHaveCount(0);
+    await expect(page.getByText("2 farklı öğrenci")).toBeVisible();
+
+    type Room = {id:string; name:string; studentIds:string[]; lessons:{id:string; instructorId:string; allStudents:boolean; studentIds:string[]}[]};
+    const getRoom = async () => (await read<Room[]>(await admin.get(roomsPath))).find(c => c.name === "A")!;
+    const connect = { ...scope, kind: "teachers", rows: [exam.instructor,exam.otherInstructor].map((person, i) =>
+      ({email:person.email, className:"A", course:i === 0 ? "Matematik" : "Fizik"})) };
+    const bind = async () => read<{linked:number;skipped:number}>(await admin.post(endpoint + "/import", {headers,data:connect}));
+    expect((await bind()).linked).toBe(2);
+    const room = await getRoom();
+    expect(room.studentIds).toHaveLength(2);
+    const physics = room.lessons.find(l => l.instructorId === exam.otherInstructor.id)!;
+    const selection = { expectedAllStudents:true, expectedStudentIds:[], expectedRoster:room.studentIds, studentIds:[exam.student.id] };
+    const lessonPath = endpoint + "/lessons/" + physics.id;
+    expect((await admin.put(lessonPath,{headers, data:{...selection,studentIds:[exam.instructor.id]}})).status()).toBe(400);
+    await page.getByRole("button", { name: "Yenile", exact:true }).click();
+    const physicsRow = page.getByRole("listitem").filter({has: page.getByText("Fizik", {exact:true})});
+    await physicsRow.getByRole("button", {name:"Öğrencileri seç"}).click();
+    await popup.getByRole("radio",{ name:/Yalnızca seçtiklerim/ }).check();
+    await popup.getByRole("checkbox",{ name: new RegExp(exam.finishedStudent.name) }).uncheck();
+    await popup.getByRole("button", {name:"Katılımı kaydet"}).click();
+    await expect(popup).toHaveCount(0);
+    await expect(physicsRow).toContainText("1 / 2 öğrenci");
+    await page.getByRole("button",{name:"Eğitmenler",exact:true}).click();
+    await page.getByRole("button",{name:exam.otherInstructor.name,exact:false}).click();
+    await expect(page.getByText(exam.student.email,{exact:true})).toBeVisible();
+    await expect(page.getByText(exam.finishedStudent.email,{exact:true})).toHaveCount(0);
+    expect((await admin.put(lessonPath,{headers,data:selection})).status()).toBe(409);
+    expect((await bind()).skipped).toBe(2);
+    type Group = {id:string; name:string; students:{id:string}[]};
+    const groups = async (user:APIRequestContext) =>
+      (await read<Group[]>(await user.get("/api/groups"))).filter(group => group.name.includes(scope.institution));
+    const mathematics = (await groups(first))[0];
+    expect(mathematics.students).toHaveLength(2);
+    expect((await groups(second))[0].students.map(user => user.id)).toEqual([exam.student.id]);
+    const path = "/api/users/" + exam.otherInstructor.id + "/instructor-links";
+    const linked = await read<{students:{id:string;classLinks:string[]}[]}>(await admin.get(path));
+    expect(linked.students.map(user => user.id)).toEqual([exam.student.id]);
+    expect(linked.students[0].classLinks[0]).toContain("Fizik");
+    const now = Date.now();
+    const data = {
+      title:"Ortak sınıf " + randomUUID().slice(0,8), mode:"fixed", durationMinutes:5, published:true,
+      topicQuotas:[{topic:exam.title,count:1}], opensAt:new Date(now-60000).toISOString(),
+      closesAt:new Date(now+600000).toISOString(), groupIds:[mathematics.id], studentEmails:[exam.student.email],
+    };
+    const saved = await read<{id:string;studentEmails:string[]}>(await first.post("/api/exams",{headers,data}));
+    expect(saved.studentEmails).toHaveLength(2);
+    expect((await first.put("/api/groups/"+mathematics.id+"/students",{headers,data:{studentEmails:[]}})).status()).toBe(404);
+    const batch = { ...scope, kind:"students", rows:[{className:"A",email:randomUUID()+"@exam-test.invalid",name:"Deneme Kullanıcısı",password:randomUUID()}] };
+    const mixed = {...batch,rows:[...batch.rows,{className:"A",email:exam.instructor.email}]};
+    expect((await admin.post(endpoint+"/import",{headers,data:mixed})).status()).toBe(400);
+    expect((await getRoom()).studentIds).toHaveLength(2);
+    expect((await read<{created:number}>(await admin.post(endpoint+"/import",{headers,data:batch}))).created).toBe(1);
+    expect((await groups(first))[0].students).toHaveLength(3);
+    expect((await groups(second))[0].students).toHaveLength(1);
+    await read(await admin.delete(endpoint+"/classes/"+room.id+"/students/"+exam.student.id,{headers}));
+    expect((await groups(second))[0].students).toHaveLength(0);
+    await read(await admin.delete(lessonPath, {headers}));
+    expect(await groups(second)).toHaveLength(0);
+    const prior = await read<{id:string;studentEmails:string[]}[]>(await first.get("/api/exams"));
+    expect(prior.find(item => item.id === saved.id)?.studentEmails).toHaveLength(2);
+  } finally {
+    await first.dispose();
+    await second.dispose();
+  }
+});
+
+test("Kurum listeleri 30 kişiyi tekilleştirir ve iki ders için 30/20 üyeliği ayrı tutar", async ({playwright,adminApi,baseURL,page}) => {
+  test.setTimeout(90_000);
+  const exam = await prepareExam(playwright.request, adminApi, baseURL);
+  const admin = adminApi;
+  const origin = "/api/roster";
+  const institution = "Teknik Okul " + randomUUID().slice(0,8);
+  const scope = { institution, term:"2026 Güz" };
+  const add = async (path:string, data:unknown) => read<any>(await admin.post(origin+path,{headers,data}));
+  const period = await add("/terms", scope);
+  const other = await add("/terms", {...scope,term:"2027 Bahar"});
+  const rows = Array.from({length:30}, (_,index) => ({
+    name:"Test Öğrencisi "+(index+1), email:randomUUID()+"@exam-test.invalid", className:"A", password:randomUUID()
+  }));
+  const input = {...scope,kind:"students",rows};
+  expect((await add("/preview",input)).created).toBe(30);
+  expect((await read<unknown[]>(await admin.get(origin+"/"+period.id+"/classes")))).toHaveLength(0);
+  expect((await add("/import",input)).created).toBe(30);
+  const reuse = {...input,rows:rows.map(row => ({className:"A",email:row.email.toUpperCase()}))};
+  expect((await add("/import",reuse)).skipped).toBe(30);
+  await add("/import",{...reuse,term:other.term,rows:reuse.rows.slice(0,2)});
+  const classroom = async (id:string) =>
+    (await read<{studentIds:string[];lessons:{id:string;instructorId:string;allStudents:boolean}[]}[]>(await admin.get(origin+"/"+id+"/classes")))[0];
+  expect((await classroom(other.id)).studentIds).toHaveLength(2);
+  const participants = (await classroom(period.id)).studentIds.slice(0,20);
+  const assignment = {...scope,kind:"teachers",rows:[exam.instructor,exam.otherInstructor].map((account,index) =>
+    ({email:account.email,className:"A",course:"Sayısal Tasarım",studentIds:index === 0 ? null : participants}))};
+  expect((await add("/import",assignment)).linked).toBe(2);
+  const group = await classroom(period.id);
+  expect(group.lessons.find(l=>l.instructorId===exam.otherInstructor.id)?.allStudents).toBe(false);
+  expect((await add("/import",assignment)).skipped).toBe(2);
+  for (const [index, instructor] of [exam.instructor,exam.otherInstructor].entries()) {
+    const author = await playwright.request.newContext({baseURL});
+    try {
+      await login(author,instructor);
+      const groups = await read<{name:string;students:{id:string}[]}[]>(await author.get("/api/groups"));
+      const filtered = groups.filter(c=>c.name.includes(institution));
+      expect(filtered).toHaveLength(1);
+      expect(filtered[0].students).toHaveLength(index === 0 ? 30 : 20);
+      expect(filtered[0].name).toContain(scope.term);
+    } finally { await author.dispose(); }
+  }
+  await page.context().addCookies((await admin.storageState()).cookies);
+  await page.goto("/");
+  await page.getByRole("button",{name:"Kurumlar",exact:true}).click();
+  await page.getByRole("combobox",{name:"Kurum",exact:true}).selectOption({label:institution});
+  await page.getByRole("combobox",{name:"Dönem",exact:true}).selectOption({label:scope.term});
+  await expect(page.getByText("30 farklı öğrenci")).toBeVisible();
+  await expect(page.getByText("Seçili liste · 20 / 30 öğrenci")).toBeVisible();
+  await expect(page.getByText("Tüm sınıf · 30 / 30 öğrenci")).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole("button",{name:"Toplu liste ekle"})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});

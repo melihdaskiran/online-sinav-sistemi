@@ -79,7 +79,8 @@ internal sealed class PostgresExamStore : IExamStore
         return state;
     }
 
-    public TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change, string? courseCatalogInstructorId = null)
+    public TResult Write<TResult>(Func<ExamState, DateTimeOffset, TResult> change, string? courseCatalogInstructorId = null,
+        string? rosterInstructorId = null)
     {
         using var lease = transactionGate.Enter();
         using var db = factory.CreateDbContext();
@@ -88,6 +89,8 @@ internal sealed class PostgresExamStore : IExamStore
 
         var now = UtcNow();
         var (state, sessionRecords) = Load(db, courseCatalogInstructorId);
+        if (rosterInstructorId is not null)
+            state.Groups.AddRange(ClassDirectory.AsGroups(db, rosterInstructorId));
         SessionExpiry.Complete(state, now);
         var result = change(state, now);
         TrackChanges(db, state, sessionRecords);

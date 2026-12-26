@@ -37,6 +37,7 @@ const navigation: Record<Role, { id: string; label: string; short?: string; icon
   ],
   admin: [
     { id: "users", label: "Kullanıcılar", icon: Users },
+    { id: "roster", label: "Kurumlar", icon: Library },
     { id: "audit", label: "İşlem geçmişi", icon: History },
   ],
 };

@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight, BarChart3, BookOpen, CalendarDays, CircleCheck, ClipboardList, Clock3,
-  Hourglass, Info, Layers3, RefreshCw, Route, SlidersHorizontal,
+  Hourglass, Layers3, RefreshCw, Route, SlidersHorizontal,
 } from "lucide-react";
 import { ApiError, api, errorMessage } from "./api";
 import { ExamSession, type Session } from "./exam-session";
 import { discardDraft, draftKey, readDraft, readTab, writeTab } from "./draft-storage";
 import { CampusScene } from "./campus-scene";
+import { StudentInsights, type StudentResult as Result } from "./student-insights";
 
 type Exam = {
   id: string;
@@ -20,18 +21,6 @@ type Exam = {
   opensAt: string | null;
   closesAt: string | null;
   availability: "upcoming" | "open" | "closed" | "in_progress" | "completed" | "cancelled";
-};
-
-type Result = {
-  examId: string;
-  sessionId: string;
-  title: string;
-  mode: Exam["mode"];
-  score: number | null;
-  correctCount: number | null;
-  questionCount: number;
-  completedAt: string;
-  resultsPublishedAt: string | null;
 };
 
 const gradeFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
@@ -265,6 +254,7 @@ export function Student({ userId, name, section, onSection }: {
               <button className="button button-secondary" type="button" onClick={() => onSection("overview")}>Sınavlarıma dön</button>
             </div>
           )}
+          {results.length > 0 && <StudentInsights results={results} />}
           {results.length > 0 && (
             <table className="data-table student-result-table">
               <thead>
@@ -275,9 +265,6 @@ export function Student({ userId, name, section, onSection }: {
               </thead>
               <tbody>{results.map((result) => <ResultRow key={result.sessionId} result={result} />)}</tbody>
             </table>
-          )}
-          {results.some((result) => result.mode === "adaptive" && result.resultsPublishedAt) && (
-            <p className="table-note"><Info size={16} aria-hidden="true" />Adaptif sınavda soru seti öğrenciye göre değişir. Ham puanları doğrudan karşılaştırırken bu farkı dikkate al.</p>
           )}
         </section>
       </>

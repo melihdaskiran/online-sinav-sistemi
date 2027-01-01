@@ -16,6 +16,7 @@ import { Courses } from "./courses";
 import { Groups, studentEmailAddresses, type StudentGroup } from "./groups";
 import { useLiveExamReport } from "./live-exam";
 import { Questions, type Question } from "./questions";
+import { commonGuidance, QualitySummary, reviewPriority } from "./question-quality";
 import { formatDate, searchText, useRequest, Panel, RequestFeedback, Table, MutationFeedback, type FormState } from "./staff-ui";
 import { groupStudentEmails, maximumExamStudents, normalizeStudentEmails, StudentPicker } from "./student-picker";
 import { ReportExport } from "./report-export";
@@ -542,32 +543,38 @@ function Exams() {
 
 type ReportQuestion = ReportStatistics["questions"][number];
 
+const questionNumberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 3 });
 const questionColumns: { label: string; value: (question: ReportQuestion) => string | number }[] = [
   { label: "Yanıt sayısı", value: question => question.answeredCount },
-  { label: "Doğru yanıt", value: question => question.correctRate === null ? "—" : `%${showNumber(question.correctRate * 100)}` },
+  { label: "Doğru yanıt", value: question => question.correctRate === null ? "—" : `%${questionNumberFormat.format(question.correctRate * 100)}` },
   { label: "Ort. süre", value: question => question.averageSeconds === null ? "—" : `${showNumber(question.averageSeconds)} sn` },
 ];
 const fixedQuestionColumns = [
   ...questionColumns,
-  { label: "Ayırt edicilik", value: (question: ReportQuestion) => showNumber(question.discrimination) },
+  { label: "Ayırt edicilik", value: (question: ReportQuestion) => question.discrimination === null ? "—" : questionNumberFormat.format(question.discrimination) },
   { label: "Örneklem", value: (question: ReportQuestion) => question.discriminationSampleSize ?? "—" },
 ];
 
 function QuestionStatistics({ questions, fixed }: { questions: ReportQuestion[]; fixed: boolean }) {
   const columns = fixed ? fixedQuestionColumns : questionColumns;
+  const [prioritized, setPrioritized] = useState(true);
+  const ordered = prioritized ? [...questions].sort((a, b) => reviewPriority(a) - reviewPriority(b)) : questions;
+  const shared = commonGuidance(questions);
   return (
     <div className="report-questions">
-      <table className="data-table report-question-table" role="table" aria-labelledby="report-question-title">
+      <QualitySummary questions={questions} fixed={fixed} prioritized={prioritized} onChange={setPrioritized} />
+      <table className="data-table report-question-table" data-fixed={fixed} role="table" aria-labelledby="report-question-title">
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col">Soru</th>
             {columns.map(({ label }, index) => (
               <th role="columnheader" scope="col" id={`report-stat-${index}`} key={label}>{label}</th>
             ))}
+            <th role="columnheader" scope="col" id="report-quality">Değerlendirme</th>
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {questions.map(question => {
+          {ordered.map(question => {
             const rowId = `report-question-${question.id}`;
             return (
               <tr role="row" key={question.id}>
@@ -578,6 +585,12 @@ function QuestionStatistics({ questions, fixed }: { questions: ReportQuestion[];
                     {value(question)}
                   </td>
                 ))}
+                <td role="cell" className="quality-cell" headers={`${rowId} report-quality`}>
+                  <span aria-hidden="true" className="report-question-label">Değerlendirme</span>
+                  <span className="status-pill" data-quality={question.quality.code}>{question.quality.label}</span>
+                  {!shared && <p>{question.quality.guidance}</p>}
+                  {question.quality.difficultyNote && <p className="quality-difficulty">{question.quality.difficultyNote}</p>}
+                </td>
               </tr>
             );
           })}
@@ -619,7 +632,6 @@ function ReportSummary({ report, fixed }: { report: ExamReport; fixed: boolean }
         {report.questions.length ? (
           <QuestionStatistics questions={report.questions} fixed={fixed} />
         ) : <p className="empty-state">Soru istatistikleri yanıtlar kaydedildikçe görünür.</p>}
-        {fixed && <p className="table-note">Ayırt edicilik, en az 20 tam oturum ve yeterli puan değişkenliği olduğunda hesaplanır.</p>}
       </Panel>
     </>
   );

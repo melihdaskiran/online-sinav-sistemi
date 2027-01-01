@@ -455,19 +455,24 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
     }
 
     public Task<StudentResultView[]> ListResultsAsync(
-        string studentId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
+        string studentId, CancellationToken cancellation) => store.ReadScopedAsync(
+            state => ListStudentResults(state, studentId), ExamStoreScope.ForStudentResults(studentId), cancellation);
+
+    internal static StudentResultView[] ListStudentResults(ExamState state, string studentId)
     {
         RequireActiveUser(state, studentId, ExamRoles.Student);
+        var exams = state.Exams.ToDictionary(exam => exam.Id);
         return state.Sessions.Where(session => session.StudentId == studentId && session.CountsTowardGrade)
             .OrderByDescending(session => session.CompletedAt)
             .Select(session =>
             {
-                var exam = SessionExam(state, session);
+                var exam = exams[session.ExamId];
                 var result = VisibleResult(session, exam);
                 return new StudentResultView(session.Id, exam.Id, exam.Title, exam.Mode,
-                    result?.Score, result?.CorrectCount, exam.QuestionCount, session.CompletedAt!.Value, exam.ResultsPublishedAt);
+                    result?.Score, result?.CorrectCount, exam.QuestionCount, session.CompletedAt!.Value, exam.ResultsPublishedAt,
+                    result is null ? null : StudentTopicStatistics.Create(exam, session));
             }).ToArray();
-    }, ExamStoreScope.ForStudentResults(studentId), cancellation);
+    }
 
     public Task<ExamReportView> GetReportAsync(
         string instructorId, string loginId, string examId, CancellationToken cancellation) => store.ReadScopedAsync(state =>
@@ -491,6 +496,9 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         return new ResultView(Math.Round(100d * correctCount / exam.QuestionCount, 2), correctCount, exam.QuestionCount);
     }
 
+    internal static bool MatchesTopic(TopicQuota quota, Question question) =>
+        quota.TopicId is { } id ? question.TopicId == id : question.Topic.Equals(quota.Topic, StringComparison.OrdinalIgnoreCase);
+
     internal static void SelectNextQuestion(ExamDefinition exam, ExamSession session, DateTimeOffset now)
     {
         if (session.SelectedQuestionIds.Count >= exam.QuestionCount)
@@ -503,8 +511,7 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
             .SelectMany(round => exam.TopicQuotas.Where(quota => quota.Count > round))
             .ElementAt(session.SelectedQuestionIds.Count);
         var candidates = exam.QuestionPool.Where(question =>
-            (topic.TopicId is { } topicId ? question.TopicId == topicId : SameTopic(question.Topic, topic.Topic)) &&
-            !session.SelectedQuestionIds.Contains(question.Id));
+            MatchesTopic(topic, question) && !session.SelectedQuestionIds.Contains(question.Id));
         var previous = exam.Mode == "adaptive" ? session.Answers.LastOrDefault() : null;
         var preferredLevel = TargetLevel(previous is null ? null :
             exam.QuestionPool.Single(question => question.Id == previous.QuestionId), previous?.Correct ?? false);
@@ -645,7 +652,6 @@ internal sealed class ExamService(IExamStore store, CatalogService catalog, Time
         session.AnswerDraft is { } draft && draft.QuestionId == question?.Id ? draft : null;
 
     private static string NewId() => Guid.NewGuid().ToString("N");
-    private static bool SameTopic(string left, string right) => left.Equals(right, StringComparison.OrdinalIgnoreCase);
     private static ApiError Invalid(string message) => new(400, message);
     private static ApiError NotFound(string message) => new(404, message);
     private static ApiError Conflict(string message) => new(409, message);

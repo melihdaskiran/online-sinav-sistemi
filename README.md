@@ -9,6 +9,8 @@
 1. Eğitmen sınavı planlar. Öğrencileri arayarak, gruptan seçerek veya e-posta listesiyle atar.
 2. Öğrenci adaptif sınavı başlatır. Sonraki sorunun zorluğu önceki cevaba göre değişir. Son cevap kaydedilince sınav otomatik teslim edilir.
 3. Eğitmen risk puanını ve zaman damgalı olayları inceler. Puan dağılımını ve soru istatistiklerini açıp raporu PDF veya CSV olarak indirir.
+4. Katılım süresi dolunca eğitmen sonuçları yayımlar. Öğrenci **Sonuçlarım** ekranında bir sınav seçerek hangi konularda zorlandığını inceler.
+5. Eğitmen, yeterli katılım olan sabit bir sınavda **Raporlar → Soru istatistikleri** bölümünü açar. İnceleme önerilen soruların gerekçelerine bakar.
 
 | Öğrenci atama | Adaptif sınav | Oturum inceleme |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ Masaüstünde sol menü daraltılabilir. Telefonda bölümler üstte listelenir.
 | --- | --- |
 | Yönetici | Kullanıcı oluşturur, hesabı devre dışı bırakır veya etkinleştirir, parola kurtarma kodu üretir ve işlem geçmişini inceler. |
 | Eğitmen | Dersleri ve konuları yönetir, soru bankasındaki soruları düzenler veya arşivler, konu kotalarıyla sabit veya adaptif sınav oluşturur, öğrenci grupları oluşturur, katılım takvimini belirler, sınavı ve sonuçları ayrı adımlarda yayımlar. |
-| Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder ve yayımlanınca sonucunu görür. |
+| Öğrenci | Atandığı sınavı katılım aralığında başlatır, oturuma döner, sınavı teslim eder. Sonuçlar yayımlandıktan sonra puanlarını karşılaştırır ve konu bazında doğru, yanlış ve boş sayılarını inceler. |
 
 Her öğrenci sınav başına bir oturum açabilir. Öğrenciye tek seferde bir soru gösterilir. Süreyi sunucu doğrular. Kaydedilen cevaplar değiştirilemez. Son cevap kaydedildiğinde oturum otomatik teslim edilir. Öğrenci erken teslimi de onaylayabilir. Süre dolduğunda sunucu oturumu kapatır.
 
@@ -255,6 +257,38 @@ Sınav raporunda atanan ve henüz katılmayan öğrenci sayıları, katılım or
 
 Recharts puan dağılımını öğrenci sayısına göre gösterir. Grafiğin altındaki tablo aynı sayıları klavyeyle okunabilir biçimde sunar. Eğitmen kendi sınav raporunu **CSV indir** veya **PDF indir** ile doğrudan alabilir. PDF özet, puan dağılımı ve madde istatistiklerini Türkçe karakter desteğiyle birden fazla sayfaya yerleştirir. **Yazdır** seçeneği raporun sade yazdırma görünümünü açar.
 
+### Puan gelişimi ve konu performansı
+
+**Öğrenci → Sonuçlarım** ekranındaki grafik yayımlanan sonuçları sınavın tamamlanma zamanına göre sıralar. Eğitmenin sonuçları hangi sırayla yayımladığı grafiğin sırasını değiştirmez. Aynı anda en fazla beş sınav görünür. Önceki sınavlara oklarla ulaşılabilir. Aynı tarih birden fazla sütuna karşılık geldiğinde sütunlar sınav sırasıyla etiketlenir.
+
+**Konu performansı** başlangıçta tüm yayımlanan sınavları kapsar. Grafikteki bir sütuna tıklamak, klavyeyle seçmek veya listeden bir sınavı açmak dağılımı o sınava göre günceller. Başarı oranı en düşük konu ilk sırada gösterilir.
+
+![Öğrencinin puan grafiği ve üç konudaki doğru, yanlış ve boş sayıları](docs/screenshots/ogrenci-gelisimi.png)
+
+Her konunun başarı oranı, o konudaki toplam doğru sayısının sınavlarda ayrılan toplam soru sayısına bölünmesiyle hesaplanır. Örneğin 8 soruda 4 doğru, 3 yanlış ve 1 boş varsa başarı %50 olur. Erken teslimde ve süre bitiminde yanıtsız kalan sorular boş sayılır. Taslaklar yanıt sayılmaz. Havuzdaki yedek sorular toplama eklenmez.
+
+Sistem aynı konu kimliğini taşıyan sonuçları birleştirir. Farklı derslerdeki aynı adlı konular ve konu kimliği bulunmayan eski sınavlar ayrı tutulur. İptal edilen oturumlar puan grafiğine, konu performansına ve soru istatistiklerine katılmaz. Adaptif sınavlarda sorular ve zorluk düzeyleri değişebildiği için ham puan farkı tek başına öğrenme düzeyindeki değişimi göstermez.
+
+### Otomatik soru değerlendirmesi
+
+**Eğitmen → Raporlar → Soru istatistikleri** bölümünde **Öncelikli sorular başta** seçeneği inceleme önerilen soruları öne taşır. Negatif katsayılı bir soru için ilk öneri cevap anahtarını kontrol etmektir. Öneriler öğrenci puanını, cevap anahtarını veya soru bankasını değiştirmez. PDF ve CSV çıktıları da değerlendirmeyi ve önerileri içerir.
+
+Sabit sınavda bir sorunun ayırt ediciliği, o sorudan alınan puan ile diğer soruların toplam puanı arasındaki korelasyondur. Bu uygulamada raporlanan katsayı için aşağıdaki yorum aralıkları kullanılır.
+
+| Katsayı | Yorum |
+| --- | --- |
+| 0’ın altında | Negatif |
+| 0 ile 0,20 arası, 0,20 hariç | Zayıf |
+| 0,20 ile 0,30 arası, 0,30 hariç | Geliştirilebilir |
+| 0,30 ile 0,40 arası, 0,40 hariç | İyi |
+| 0,40 ve üzeri | Çok iyi |
+
+Hesaplama için en az iki soru, ilgili soruyu içeren ve tüm soruları yanıtlanmış en az 20 tamamlanmış oturum ve karşılaştırılan iki puanda da değişkenlik gerekir. Bu koşullar sağlanmadığında ekranda neden hesaplama yapılamadığı açıklanır. Adaptif sınavda soru seçimi öğrencinin önceki yanıtlarına bağlı olduğundan katsayı yorumlanmaz.
+
+Sabit sınavda ayrıca en az 20 yanıt alınmışsa doğru yanıt oranı %10 ve altında veya %90 ve üzerinde olan sorular işaretlenir. Bu oran yalnızca soruyu yanıtlayanları kapsar. Erken teslim edenlerin kaydedilmiş yanıtları da hesaba katılır. Bu yüzden yanıt sayısı, ayırt edicilik örnekleminden farklı olabilir.
+
+![Ayrı PostgreSQL test veritabanındaki 20 oturumdan üretilen eğitmen raporu](docs/screenshots/soru-kalitesi.png)
+
 ## API özeti
 
 Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’dur.
@@ -284,9 +318,9 @@ Tüm yollar `/api` önekiyle kullanılır. İstek ve yanıt gövdeleri JSON’du
 | `POST /sessions/{id}/heartbeat` | Öğrenci | Kendi aktif sınav oturumunun etkinliğini bildir |
 | `/api/live-exams` | Eğitmen | SignalR ile kendi sınavındaki değişikliklerin sinyalini al |
 | `POST /sessions/{id}/events` | Öğrenci | Tarayıcı olayı kaydet |
-| `GET /results` | Öğrenci | Kendi sonuçlarını listele |
+| `GET /results` | Öğrenci | Kendi sonuçlarını ve konu sayılarını getir. Yayımdan önce `score`, `correctCount` ve `topics` alanları `null` döner. |
 | `GET /exams/{id}/report` · `PATCH /sessions/{id}/review` | Eğitmen | Kendi sınavının raporunu gör ve oturum inceleme durumunu güncelle |
-| `GET /exams/{id}/report/summary` | Eğitmen | Kendi sınavının puan dağılımını, özetini ve soru istatistiklerini al |
+| `GET /exams/{id}/report/summary` | Eğitmen | Kendi sınavının özetini, puan dağılımını, soru istatistiklerini ve her sorunun `quality` değerlendirmesini al |
 | `GET /exams/{id}/report.csv` | Eğitmen | Kendi sınavının özet ve soru istatistiklerini dışa aktar |
 
 ## Sınav verisi saklama

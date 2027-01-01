@@ -31,13 +31,16 @@ internal static class ExamStatistics
         {
             var answers = answersByQuestion[question.Id].ToArray();
             var (discrimination, sampleSize) = CorrectedItemTotal(question.Id, comparable);
+            double? correctRate = answers.Length == 0 ? null :
+                Math.Round((double)answers.Count(answer => answer.Correct) / answers.Length, 4);
             return new QuestionReport(
                 question.Id,
                 question.Prompt,
                 answers.Length,
-                answers.Length == 0 ? null : Math.Round((double)answers.Count(answer => answer.Correct) / answers.Length, 4),
+                correctRate,
                 answers.Length == 0 ? null : Math.Round(answers.Average(answer => answer.Seconds), 1),
-                discrimination, sampleSize);
+                discrimination, sampleSize,
+                QuestionQuality.Assess(exam.Mode, discrimination, sampleSize, answers.Length, correctRate));
         }).ToArray();
 
         var distribution = new[]
@@ -68,7 +71,7 @@ internal static class ExamStatistics
                 var item = attempt.CorrectByQuestion[questionId] ? 1 : 0;
                 return (Item: item, OtherScore: attempt.CorrectCount - item);
             }).ToArray();
-        if (pairs.Length < 20)
+        if (pairs.Length < QuestionQuality.MinimumSample)
         {
             return (null, pairs.Length);
         }

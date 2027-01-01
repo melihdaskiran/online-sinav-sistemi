@@ -412,6 +412,10 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
     has: page.getByRole("rowheader", { name: originalPrompt, exact: true }),
   });
   await expect(questionRow.getByRole("cell", { name: "%100", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Soru kalitesi" })).toBeVisible();
+  await expect(questionRow.getByText("Tek soru", { exact: true })).toBeVisible();
+  await page.getByText("Ayırt edicilik nasıl yorumlanır?", { exact: true }).click();
+  await expect(page.getByText(/20 tam oturum/).first()).toBeVisible();
   await expect(questionRow.locator(".report-question-label").first()).toBeHidden();
   await page.setViewportSize({ width: 320, height: 820 });
   await expect(questionRow.getByText("Doğru yanıt", { exact: true })).toBeVisible();
@@ -425,6 +429,7 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   const csvText = await readFile(await csv.path(), "utf8");
   expect(csvText).toContain(originalPrompt);
   expect(csvText).toContain("Puan dağılımı");
+  expect(csvText).toContain('"Tek soru"');
   expect(csvText).toContain('"Katılım oranı","1"');
 
   const downloaded = page.waitForEvent("download");
@@ -446,7 +451,7 @@ test("Eğitmen ders ve konu açar, soruyu düzenleyip arşivler ve mevcut sınav
   await page.emulateMedia({ media: "screen" });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await menu.getByRole("button", { name: "Oturum inceleme", exact: true }).click();
+  await menu.getByRole("button", { name: "Oturumlar", exact: true }).click();
   await page.getByRole("combobox", { name: "Sınav", exact: true }).selectOption(existingExam.id);
   const attemptList = page.getByRole("list", { name: "Sınav oturumları", exact: true });
   await expect(attemptList).toBeVisible();
@@ -779,6 +784,8 @@ test("Üç rol ile adaptif sınav, seçim açıklaması ve kapandıktan sonra so
     await studentPage.getByRole("button", { name: "Sonuçlarım", exact: true }).click();
     await expect(studentPage.getByText("Yayın bekleniyor", { exact: true })).toBeVisible();
     await expect(studentPage.getByText("50", { exact: true })).toHaveCount(0);
+    await expect(studentPage.getByRole("heading", { name: "Puan gelişimi" })).toHaveCount(0);
+    await expect(studentPage.getByRole("list", { name: "Konu başarı oranları" })).toHaveCount(0);
     await page.setViewportSize({ width: 360, height: 800 });
     await page.locator("summary").filter({ hasText: "Adaptif soru seçimi · 2 soru" }).click();
     const steps = page.getByRole("list", { name: "Sınav oturumları" });
@@ -797,7 +804,66 @@ test("Üç rol ile adaptif sınav, seçim açıklaması ve kapandıktan sonra so
     await expect(result).toContainText("50 / 100");
     await expect(result).toContainText("1 / 2");
     await expect(result).toContainText("Yayımlandı");
+    await expect(studentPage.getByRole("heading", { name: "Puan gelişimi" })).toBeVisible();
+    await expect(studentPage.getByRole("list", { name: "Konu başarı oranları" }))
+      .toContainText("2 soru · 1 doğru · 1 yanlış · 0 boş");
   } finally {
     await studentPage.close();
   }
+});
+
+test("Yayımlanan puanlar tamamlanma sırasındadır ve grafikten seçilen sınav konu dağılımını değiştirir", async ({ page, request, adminApi }) => {
+  test.setTimeout(90_000);
+  const { instructor, student, runId } = await createAccounts(adminApi);
+  await loginApi(request, instructor, "instructor");
+  await loginApi(page.request, student, "student");
+  const topic = `Sıralama ${runId}`;
+  for (const prompt of ["Birleştirme", "Böl ve yönet"]) {
+    await json(await request.post("/api/questions", {
+      headers: examHeaders, data: { topic, prompt, difficulty: "medium", options, correctIndex: 0 },
+    }));
+  }
+  const closes = Date.now() + 20_000;
+  const exams: { id: string; title: string; sessionId: string }[] = [];
+  for (const [index, title] of ["İlk uygulama", "Son uygulama"].entries()) {
+    const { id } = await json<{ id: string }>(await request.post("/api/exams", {
+      headers: examHeaders,
+      data: { ...examData(title, student.email, { topic, count: 2 }), closesAt: new Date(closes).toISOString() },
+    }));
+    let session = await json<Session>(await page.request.post(`/api/exams/${id}/sessions`, { headers: examHeaders }));
+    for (let n = 0; n <= index; n++) {
+      session = await json<Session>(await page.request.post(`/api/sessions/${session.id}/answers`, {
+        headers: examHeaders,
+        data: { questionId: session.currentQuestion?.id, optionIndex: index === 0 ? 1 : 0, requestId: randomUUID() },
+      }));
+    }
+    await json(await page.request.post(`/api/sessions/${session.id}/submit`, { headers: examHeaders }));
+    exams.push({ id, title, sessionId: session.id });
+  }
+  await expect.poll(() => Date.now(), { timeout: 25_000 }).toBeGreaterThan(closes);
+  // Publish in reverse order to distinguish the two timelines.
+  for (const exam of [...exams].reverse()) {
+    await json(await request.patch(`/api/exams/${exam.id}/results-publication`, { headers: examHeaders }));
+  }
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Koyu tema" }).click();
+  await page.getByRole("button", { name: "Sonuçlarım", exact: true }).click();
+  const plot = page.getByRole("group", { name: "Tamamlanma sırasına göre sınav puanları" });
+  const bars = plot.getByRole("button");
+  await expect(bars).toHaveCount(2);
+  await expect(bars.first()).toHaveAccessibleName(/İlk uygulama, .* 0 puan/);
+  await expect(bars.last()).toHaveAccessibleName(/Son uygulama, .* 100 puan/);
+  const filter = page.getByRole("combobox", { name: "Konu performansı için sınav" });
+  const topics = page.getByRole("list", { name: "Konu başarı oranları" });
+  await expect(topics).toContainText("4 soru · 2 doğru · 1 yanlış · 1 boş");
+  await bars.first().press("Enter");
+  await expect(filter).toHaveValue(exams[0].sessionId);
+  await expect(topics).toContainText("2 soru · 0 doğru · 1 yanlış · 1 boş");
+  await filter.selectOption(exams[1].sessionId);
+  await expect(bars.last()).toHaveAttribute("aria-pressed", "true");
+  await expect(topics).toContainText("2 soru · 2 doğru · 0 yanlış · 0 boş");
+  await filter.selectOption("");
+  await expect(topics).toContainText("%50");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

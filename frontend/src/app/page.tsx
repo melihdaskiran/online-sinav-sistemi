@@ -277,7 +277,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
         <nav id="panel-navigation" aria-label="Panel menüsü" className="side-nav" data-role={user.role}>
           <span className="nav-label">Menü</span>
           {navigation[user.role].map(({ id, label, short, icon: Icon }) => (
-            <button type="button" key={id} title={label} aria-label={label} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
+            <button type="button" key={id} title={label} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
               <Icon size={18} strokeWidth={1.85} aria-hidden="true" /><span className={short ? "nav-full" : undefined}>{label}</span>
               {short && <span className="nav-short">{short}</span>}
             </button>

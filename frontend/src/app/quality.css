@@ -1,0 +1,51 @@
+.quality-overview {
+  margin-bottom: 1rem;
+  padding: .9rem 1rem;
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: .86rem;
+  color: var(--muted);
+}
+.quality-heading, .quality-heading h3, .quality-heading label {
+  display: flex;
+  align-items: center;
+  gap: .48rem;
+}
+.quality-heading { flex-wrap: wrap; justify-content: space-between; }
+.quality-heading h3 { font-size: 1rem; }
+.quality-heading svg { color: var(--primary); flex-shrink: 0; }
+.quality-heading label { color: var(--ink); cursor: pointer; font-weight: 560; min-height: 34px; }
+.quality-heading input { width: 1rem; height: 1rem; }
+.quality-overview p { margin-top: .45rem; max-width: 90ch; }
+.quality-overview strong { color: var(--ink); }
+.quality-overview summary { margin-top: .4rem; padding-block: .2rem; font-weight: 600; }
+.quality-overview details[open] p { font-size: .83rem; }
+
+.report-question-table[data-fixed="true"] thead th:first-child { width: 25%; }
+.report-question-table thead th:last-child { width: 26%; }
+.report-question-table td { font-variant-numeric: tabular-nums; }
+.quality-cell .status-pill { white-space: normal; }
+.quality-cell [data-quality="negative"] { background: var(--danger-bg); color: var(--danger); }
+.quality-cell :is([data-quality="weak"], [data-quality="fair"]) { background: var(--warning-bg); color: var(--warning); }
+.quality-cell :is([data-quality="good"], [data-quality="strong"]) { background: var(--success-bg); color: var(--success); }
+.quality-cell p { margin-top: .36rem; color: var(--muted); font-size: .81rem; }
+.quality-cell .quality-difficulty { color: var(--warning); }
+
+@media screen {
+  @container (38rem < width < 56rem) {
+    .report-question-table :is(th, td) { padding-inline: .3rem; }
+    .report-question-table thead th { font-size: .72rem; }
+    .report-question-table[data-fixed="true"] thead th:first-child { width: 20%; }
+    .report-question-table[data-fixed="true"] thead th:nth-last-child(2) { width: 13%; }
+  }
+  @container (max-width: 38rem) {
+    .report-question-table .quality-cell { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: .6rem; }
+    .quality-cell .report-question-label { margin-bottom: .25rem; }
+  }
+}
+@media print {
+  .quality-heading label, .quality-overview details { display: none; }
+  .quality-overview { padding: 0; background: transparent; }
+  .report-question-table :is(th, td) { padding-inline: .25rem; font-size: 8pt; }
+  .report-question-table .quality-cell :is(p, .status-pill) { color: #000; background: transparent; padding: 0; font-size: 8pt; }
+}

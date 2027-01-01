@@ -1,5 +1,6 @@
 import type { ContentTable, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
 import { formatDate } from "./staff-ui";
+import { commonGuidance } from "./question-quality";
 
 export type ReportStatistics = {
   resultsPublishedAt: string | null;
@@ -20,6 +21,12 @@ export type ReportStatistics = {
     averageSeconds: number | null;
     discrimination: number | null;
     discriminationSampleSize: number | null;
+    quality: {
+      code: "negative" | "weak" | "fair" | "good" | "strong" | "insufficient" | "no_variance" | "single" | "adaptive";
+      label: string;
+      guidance: string;
+      difficultyNote: string | null;
+    };
   }[];
 };
 
@@ -29,11 +36,12 @@ function number(value: number | null, suffix = "") {
   return value === null ? "—" : `${formatNumber.format(value)}${suffix}`;
 }
 
-function reportTable(headings: string[], rows: TableCell[][], widths: (string | number)[]): ContentTable {
+function reportTable(headings: string[], rows: TableCell[][], widths: (string | number)[], keepRowsTogether = true): ContentTable {
   return {
     layout: "lightHorizontalLines",
     table: {
       headerRows: 1,
+      dontBreakRows: keepRowsTogether,
       widths,
       body: [headings.map(text => ({ text, bold: true, color: "#233d69", fillColor: "#eef3fa" })), ...rows],
     },
@@ -41,10 +49,21 @@ function reportTable(headings: string[], rows: TableCell[][], widths: (string | 
 }
 
 function documentDefinition(title: string, fixed: boolean, report: ReportStatistics): TDocumentDefinitions {
-  const questionHeadings = ["Soru", "Yanıt", "Doğru yanıt", "Ort. süre"];
+  const shared = commonGuidance(report.questions);
+  // A very tall multiline prompt can exceed the printable height of one page.
+  const keepRowsTogether = report.questions.every(({ prompt }) => prompt.split(/\r\n?|\n/).length <= 10);
+  const questionHeadings = ["Soru ve değerlendirme", "Yanıt", "Doğru yanıt", "Ort. süre"];
   if (fixed) questionHeadings.push("Ayırt edicilik", "Örneklem");
   const questions = report.questions.map(question => {
-    const row = [question.prompt, number(question.answeredCount),
+    const { label, guidance, difficultyNote } = question.quality;
+    const row: TableCell[] = [{
+      stack: [
+        { text: question.prompt },
+        { text: label, bold: true, fontSize: 9, color: "#494092", margin: [0, 4, 0, 1] },
+        ...(!shared ? [{ text: guidance, fontSize: 9, color: "#424e63" }] : []),
+        ...(difficultyNote ? [{ text: difficultyNote, fontSize: 9, color: "#804800" }] : []),
+      ],
+    }, number(question.answeredCount),
       question.correctRate === null ? "—" : `%${number(question.correctRate * 100)}`, number(question.averageSeconds, " sn")];
     if (fixed) row.push(number(question.discrimination), number(question.discriminationSampleSize));
     return row;
@@ -82,11 +101,12 @@ function documentDefinition(title: string, fixed: boolean, report: ReportStatist
         ? reportTable(["Puan aralığı", "Öğrenci"], report.distribution.map(bucket => [bucket.label, number(bucket.count)]), ["*", 110])
         : { text: "Tamamlanan oturum yok.", style: "note" },
       { text: "Soru istatistikleri", style: "section" },
+      ...(shared ? [{ text: shared, style: "note" }] : []),
       questions.length
-        ? reportTable(questionHeadings, questions, fixed ? ["*", 42, 58, 53, 62, 50] : ["*", 48, 66, 59])
+        ? reportTable(questionHeadings, questions, fixed ? ["*", 42, 58, 53, 62, 50] : ["*", 48, 66, 59], keepRowsTogether)
         : { text: "Soru istatistiği yok.", style: "note" },
       { text: fixed
-          ? "Ayırt edicilik, en az 20 tam oturum ve yeterli puan değişkenliği olduğunda hesaplanır."
+          ? "Ayırt edicilik için en az iki soru, 20 tam oturum ve yeterli puan değişkenliği gerekir. Öneriler öğrenci notunu değiştirmez."
           : "Adaptif sınavda öğrenciler farklı sorular görebilir. Puanları yorumlarken soru dağılımını dikkate alın.", style: "note" },
     ],
   };

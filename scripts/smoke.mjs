@@ -239,6 +239,7 @@ async function assertHiddenGrade(actor, session) {
   const result = await resultFor(actor, session);
   assert.equal(result?.score, null);
   assert.equal(result.correctCount, null);
+  assert.equal(result.topics, null);
   assert.equal(result.resultsPublishedAt, null);
   return result;
 }
@@ -521,6 +522,7 @@ const completedAdaptive = await step('Otomatik puanlama, sonuçlar, risk ve eği
   assert.equal(statistics.distribution.reduce((total, band) => total + band.count, 0), 1);
   const answered = statistics.questions.filter(({ answeredCount }) => answeredCount > 0);
   assert.equal(answered.length, 4);
+  assert.ok(statistics.questions.every(question => question.quality.code === 'adaptive'));
   assert.deepEqual(answered.map(({ correctRate }) => correctRate > 0).sort(), [false, false, true, true]);
   assert.ok(answered.every(({ averageSeconds }) => Number.isFinite(averageSeconds) && averageSeconds >= 0));
 
@@ -772,6 +774,11 @@ await step('Kapanıştan sonra yalnızca sınav sahibi notları yayımlayabiliyo
   assert.equal(result?.score, 25);
   assert.equal(result.correctCount, 1);
   assert.equal(result.resultsPublishedAt, released.resultsPublishedAt);
+  assert.deepEqual(result.topics, graded.topicQuotas.map(({ topic, topicId, count }, index) => ({
+    topic, topicId, questionCount: count, answeredCount: index === 0 ? 1 : 0, correctCount: index === 0 ? 1 : 0,
+  })));
+  assert.equal(result.topics.reduce((sum, topic) => sum + topic.questionCount, 0), result.questionCount);
+  assert.ok((await report(graded)).questions.every(question => question.quality.code === 'insufficient'));
   assert.equal((await examFor(reader, graded))?.resultsPublishedAt, released.resultsPublishedAt);
   assert.equal(await resultFor(otherStudent, completed), undefined);
 });
@@ -947,11 +954,14 @@ await step('CSV dışa aktarımı sınav sahibine açık, formül metni güvenli
   const path = `/api/exams/${exam.id}/report.csv`;
   const report = await instructor('GET', `/api/exams/${exam.id}/report`);
   assert.equal(report.questions[0].discrimination, null);
+  assert.equal(report.questions[0].quality.code, 'single');
   assert.equal(report.assignedCount, 0);
   assert.equal(report.participationRate, null);
   assert.equal(report.absentCount, null);
   const csv = await instructor('GET', path);
   assert.match(csv, /"Ayırt edicilik"/);
+  assert.match(csv, /"Soru değerlendirmesi"/);
+  assert.ok(csv.includes(report.questions[0].quality.guidance));
   assert.ok(csv.includes(`"'=1+1"`));
   await otherInstructor('GET', path, { status: 404 });
   await admin('GET', path, { status: 403 });

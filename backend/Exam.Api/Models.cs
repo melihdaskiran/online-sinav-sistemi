@@ -147,7 +147,11 @@ internal sealed record StudentResultView(
     int? CorrectCount,
     int QuestionCount,
     DateTimeOffset CompletedAt,
-    DateTimeOffset? ResultsPublishedAt);
+    DateTimeOffset? ResultsPublishedAt,
+    StudentTopicResult[]? Topics);
+
+internal sealed record StudentTopicResult(
+    string Topic, string? TopicId, int QuestionCount, int AnsweredCount, int CorrectCount);
 
 internal record ExamReportSummaryView(
     int AttemptCount,
@@ -189,7 +193,8 @@ internal sealed record QuestionReport(
     double? CorrectRate,
     double? AverageSeconds,
     double? Discrimination,
-    int? DiscriminationSampleSize);
+    int? DiscriminationSampleSize,
+    QuestionQuality Quality);
 
 internal sealed record AttemptReport(
     string Id,

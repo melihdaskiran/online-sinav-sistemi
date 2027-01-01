@@ -4,8 +4,10 @@ import "./globals.css";
 import "./shell.css";
 import "./campus.css";
 import "./student.css";
+import "./student-insights.css";
 import "./session.css";
 import "./management.css";
+import "./quality.css";
 import "./admin.css";
 
 export const metadata: Metadata = {
